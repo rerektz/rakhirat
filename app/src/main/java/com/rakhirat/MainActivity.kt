@@ -42,6 +42,11 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var heroName: TextView; private lateinit var heroTime: TextView
     private lateinit var heroCount: TextView; private lateinit var status: TextView
     private lateinit var compass: CompassView; private lateinit var qiblaInfo: TextView; private lateinit var qiblaHint: TextView
+    private lateinit var jadwalPage: LinearLayout; private lateinit var kiblatPage: LinearLayout
+    private lateinit var navJadwal: TextView; private lateinit var navKiblat: TextView
+    private lateinit var navJadwalIcon: ImageView; private lateinit var navKiblatIcon: ImageView
+    private val navIdle = Color.parseColor("#9CA3AF")
+    private var showKiblat = false; private var resumed = false
     private lateinit var dateTv: TextView
     private var lat = -6.2088; private var lon = 106.8456 // fallback Jakarta
     private var qibla = Prayer.qiblaBearing(lat, lon)
@@ -96,6 +101,19 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun gap(parent: LinearLayout, dp: Int) =
         parent.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, (dp * resources.displayMetrics.density).toInt()) })
+
+    private fun navIcon(res: Int, color: Int) = ImageView(this).apply {
+        setImageResource(res)
+        setColorFilter(color)
+        layoutParams = LinearLayout.LayoutParams((22 * resources.displayMetrics.density).toInt(),
+            (22 * resources.displayMetrics.density).toInt())
+    }
+    private fun navItem(icon: ImageView, label: TextView, onClick: () -> Unit) =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true
+            setOnClickListener { onClick() }
+            addView(icon); addView(label)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -174,6 +192,15 @@ class MainActivity : Activity(), SensorEventListener {
             setOnClickListener { if (!fetching) { status.text = "Memuat jadwal…"; locate() } }
         }
 
+        // Dua halaman dalam satu layar: Jadwal (hero+daftar+tombol) dan Kiblat (dial) — halaman utama jadi pendek.
+        jadwalPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(hero); gap(this, 24); addView(list); gap(this, 24); addView(refresh)
+        }
+        kiblatPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE; addView(qiblaCard)
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // targetSdk 36 memaksa edge-to-edge: tambah ruang status bar agar konten tak tertutup jam sistem.
@@ -191,9 +218,27 @@ class MainActivity : Activity(), SensorEventListener {
             })
             dateTv = tv(12, sub).apply { text = dateText(); letterSpacing = 0.04f }
             addView(dateTv)
-            gap(this, 32); addView(hero); gap(this, 32); addView(list); gap(this, 32)
-            addView(qiblaCard); gap(this, 28); addView(refresh); gap(this, 32)
+            gap(this, 24)
+            addView(FrameLayout(this@MainActivity).apply { addView(jadwalPage); addView(kiblatPage) })
+            gap(this, 24)
         }
+        // Menu bawah: ikon + label, Jadwal | Kiblat.
+        navJadwalIcon = navIcon(R.drawable.ic_jadwal, gold)
+        navKiblatIcon = navIcon(R.drawable.ic_kiblat, Color.parseColor("#9CA3AF"))
+        navJadwal = tv(12, gold).apply {
+            text = "Jadwal"; gravity = Gravity.CENTER; typeface = tfBold; isClickable = false
+        }
+        navKiblat = tv(12, Color.parseColor("#9CA3AF")).apply {
+            text = "Kiblat"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false
+        }
+        val navBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = box(Color.argb(235, 255, 255, 255), 0f)
+            layoutParams = LinearLayout.LayoutParams(-1, (64 * d).toInt())
+            addView(navItem(navJadwalIcon, navJadwal) { showPage(false) }, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(navItem(navKiblatIcon, navKiblat) { showPage(true) }, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+
         // Latar berlapis: gradien putih -> glow zamrud/emas -> konten. Orb di belakang kartu kaca memberi kedalaman.
         setContentView(FrameLayout(this).apply {
             addView(View(this@MainActivity).apply {
@@ -203,23 +248,54 @@ class MainActivity : Activity(), SensorEventListener {
             })
             addView(orb(Color.argb(70, 4, 95, 70), 280, Gravity.TOP or Gravity.END, marginTop = -50, marginEnd = -70))
             addView(orb(Color.argb(55, 180, 120, 40), 220, Gravity.BOTTOM or Gravity.START, marginTop = -40, marginEnd = -60))
-            addView(ScrollView(this@MainActivity).apply { addView(root) })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+                addView(ScrollView(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, 0, 1f); addView(root)
+                })
+                addView(View(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt()); setBackgroundColor(Color.parseColor("#E5E7EB"))
+                })
+                addView(navBar)
+            })
         })
 
         timesCache = Prayer.load(this); if (timesCache.isNotEmpty()) render(timesCache)
         locate()
     }
 
-    // Sensor + tick hanya hidup saat foreground; kalau tidak, baterai terkuras walau layar mati.
-    override fun onResume() {
-        super.onResume()
-        handler.post(tick)
+    private fun registerSensors() {
         val sm = getSystemService(SensorManager::class.java)
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
     }
 
+    /** Pindah halaman Jadwal/Kiblat; sensor kompas hanya menyala di halaman Kiblat. */
+    private fun showPage(kiblat: Boolean) {
+        showKiblat = kiblat
+        jadwalPage.visibility = if (kiblat) View.GONE else View.VISIBLE
+        kiblatPage.visibility = if (kiblat) View.VISIBLE else View.GONE
+        navJadwal.setTextColor(if (kiblat) navIdle else gold)
+        navJadwal.typeface = if (kiblat) tfMedium else tfBold
+        navJadwalIcon.setColorFilter(if (kiblat) navIdle else gold)
+        navKiblat.setTextColor(if (kiblat) gold else navIdle)
+        navKiblat.typeface = if (kiblat) tfBold else tfMedium
+        navKiblatIcon.setColorFilter(if (kiblat) gold else navIdle)
+        val sm = getSystemService(SensorManager::class.java)
+        if (kiblat && resumed) registerSensors() else sm.unregisterListener(this)
+    }
+
+    // Sensor + tick hanya hidup saat foreground; kalau tidak, baterai terkuras walau layar mati.
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        handler.post(tick)
+        if (showKiblat) registerSensors()
+    }
+
     override fun onPause() {
+        resumed = false
         handler.removeCallbacks(tick)
         getSystemService(SensorManager::class.java).unregisterListener(this)
         super.onPause()
