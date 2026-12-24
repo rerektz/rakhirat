@@ -51,6 +51,37 @@ class AzanReceiver : BroadcastReceiver() {
     }
 }
 
+class AyatReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        Prayer.ensureChannel(ctx)
+        val a = Ayat.hariIni()
+        val open = PendingIntent.getActivity(ctx, 98,
+            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        fun rv(big: Boolean) = android.widget.RemoteViews(ctx.packageName, R.layout.notif_azan).apply {
+            setTextViewText(R.id.tv_title, a.sumber)
+            setTextViewText(R.id.tv_text, a.arti)
+            setViewVisibility(R.id.tv_text, if (big) android.view.View.VISIBLE else android.view.View.GONE)
+            setTextViewText(R.id.tv_next, "\u201C${a.arab}\u201D")
+        }
+        val n = Notification.Builder(ctx, "ayat")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setColor(android.graphics.Color.parseColor("#047857"))
+            .setContentTitle(a.sumber)
+            .setContentText(a.arti)
+            .setCustomContentView(rv(false))
+            .setCustomBigContentView(rv(true))
+            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setShowWhen(true).setWhen(System.currentTimeMillis())
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(open).setAutoCancel(true).build()
+        ctx.getSystemService(android.app.NotificationManager::class.java).notify(777, n)
+        // Jadwalkan pengingat hari berikutnya (jam baru diacak) — tak dobel karena forceTomorrow.
+        Prayer.scheduleAyat(ctx, true)
+    }
+}
+
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return

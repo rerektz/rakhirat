@@ -118,6 +118,28 @@ object Prayer {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
             }
         }
+        // Pengingat ayat harian: satu alarm/hari, jam acak (05:00–21:00) supaya tidak terasa robotik.
+        if (prefs(ctx).getLong("ayatAt", 0L) <= System.currentTimeMillis()) scheduleAyat(ctx, false)
+    }
+
+    /** Pasang alarm ayat harian pada jam acak; forceTomorrow=true dipakai setelah notif terkirim agar tak dobel di hari yang sama. */
+    fun scheduleAyat(ctx: Context, forceTomorrow: Boolean) {
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val now = System.currentTimeMillis()
+        val mins = 300 + kotlin.random.Random.nextInt(0, 16 * 60)
+        val c = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, mins / 60); set(Calendar.MINUTE, mins % 60)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            if (forceTomorrow || timeInMillis <= now) add(Calendar.DAY_OF_YEAR, 1)
+        }
+        prefs(ctx).edit().putLong("ayatAt", c.timeInMillis).apply()
+        val api = PendingIntent.getBroadcast(ctx, 20, Intent(ctx, AyatReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        try {
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, c.timeInMillis, api)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, c.timeInMillis, api)
+        } catch (_: SecurityException) { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, c.timeInMillis, api) }
     }
 
     fun ensureChannel(ctx: Context) {
@@ -126,7 +148,11 @@ object Prayer {
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC // isi terlihat di lockscreen, bukan cuma "1 notifikasi"
             enableVibration(true); vibrationPattern = longArrayOf(0, 200, 100, 200)
         }
-        ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        val ayat = NotificationChannel("ayat", "Ayat Harian", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Satu ayat pilihan tiap hari, jam acak"
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        }
+        ctx.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(ch, ayat))
     }
 
     fun qiblaBearing(lat: Double, lon: Double): Double {

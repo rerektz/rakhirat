@@ -46,7 +46,15 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var navJadwal: TextView; private lateinit var navKiblat: TextView
     private lateinit var navJadwalIcon: ImageView; private lateinit var navKiblatIcon: ImageView
     private val navIdle = Color.parseColor("#9CA3AF")
+    private val tfDisplay by lazy { resources.getFont(R.font.manrope_light) } // angka hero & jam baris: ringan, lapang
+    private lateinit var navJadwalItem: LinearLayout
+    private lateinit var navKiblatItem: LinearLayout
+    private fun navPillBg() = GradientDrawable().apply {
+        cornerRadius = 18 * resources.displayMetrics.density; setColor(Color.parseColor("#ECFDF5"))
+    }
     private var showKiblat = false; private var resumed = false
+    private lateinit var ayatArab: TextView; private lateinit var ayatArti: TextView; private lateinit var ayatSumber: TextView
+    private var ayatKey = ""
     private lateinit var dateTv: TextView
     private var lat = -6.2088; private var lon = 106.8456 // fallback Jakarta
     private var qibla = Prayer.qiblaBearing(lat, lon)
@@ -85,14 +93,14 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
 
-    /** Kartu putih semi-transparan berbatas rambut + elevasi tipis: efek kaca di atas glow latar. */
+    /** Kartu putih bersih berbatas rambut tipis — tanpa bayangan tebal, tanpa efek kaca. */
     private fun cardBox(): LinearLayout {
         val d = resources.displayMetrics.density
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = box(Color.argb(205, 255, 255, 255), 24f).apply { setStroke((1 * d).toInt(), Color.parseColor("#E5E7EB")) }
-            elevation = 3 * d
-            setPadding((20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt())
+            background = box(Color.WHITE, 24f).apply { setStroke((1 * d).toInt(), Color.parseColor("#EEF2F0")) }
+            elevation = 1 * d
+            setPadding((20 * d).toInt(), (22 * d).toInt(), (20 * d).toInt(), (22 * d).toInt())
         }
     }
 
@@ -128,50 +136,49 @@ class MainActivity : Activity(), SensorEventListener {
         val d = resources.displayMetrics.density; val pad = (20 * d).toInt()
         // Skala modular 12 / 16 / 18 / 24 / display: label mikro 12 letterspaced, isi 16, penekanan 18, wordmark 24, jam 72.
         heroName = tv(12, heroGold).apply { gravity = Gravity.CENTER; letterSpacing = 0.28f; typeface = tfMedium; text = "MEMUAT JADWAL" }
-        heroTime = tv(72, heroInk).apply { gravity = Gravity.CENTER; typeface = tfLight; includeFontPadding = false; setLineSpacing(0f, 0.95f); text = "--:--" }
-        heroCount = tv(16, Color.parseColor("#ECFDF5")).apply { gravity = Gravity.CENTER; typeface = tfMedium }
+        heroTime = tv(68, heroInk).apply { gravity = Gravity.CENTER; typeface = tfDisplay; includeFontPadding = false; setLineSpacing(0f, 0.95f); text = "--:--" }
+        heroCount = tv(15, Color.parseColor("#D1FAE5")).apply { gravity = Gravity.CENTER; typeface = tfRegular }
         status = tv(12, Color.parseColor("#6EE7B7")).apply { gravity = Gravity.CENTER; text = "Memuat jadwal…" }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
 
         // Hero = satu-satunya blok gelap: segmen langsung terbaca dari warna, bukan dari border.
         val hero = cardBox().apply {
-            // Kaca zamrud: gradien dasar + lapisan sheen putih diagonal transparan di atasnya.
-            val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.argb(238, 6, 95, 70), Color.argb(238, 4, 67, 52))).apply {
-                cornerRadius = 24 * d; setStroke((1 * d).toInt(), Color.argb(110, 255, 255, 255))
+            // Minimal: gradien zamrud tenang + satu garis emas rambut; tanpa sheen/frame bertumpuk.
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#065F46"), Color.parseColor("#043C2B"))).apply {
+                cornerRadius = 28 * d
             }
-            val sheen = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.argb(46, 255, 255, 255), Color.TRANSPARENT)).apply { cornerRadius = 24 * d }
-            // Frame emas tipis di dalam tepi hero — detail kecil khas barang mewah, dipakai sekali saja.
-            val frame = GradientDrawable().apply {
-                cornerRadius = 18 * d; setStroke((1 * d).toInt(), Color.argb(140, 217, 180, 91)); setColor(Color.TRANSPARENT)
-            }
-            background = android.graphics.drawable.LayerDrawable(arrayOf(base, sheen, frame)).apply {
-                val ins = (6 * d).toInt(); setLayerInset(2, ins, ins, ins, ins)
-            }
-            elevation = 8 * d
-            addView(CrescentView(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(-1, (26 * d).toInt()); contentDescription = null
+            elevation = 4 * d
+            setPadding((24 * d).toInt(), (22 * d).toInt(), (24 * d).toInt(), (22 * d).toInt())
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(CrescentView(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams((20 * d).toInt(), (20 * d).toInt()); contentDescription = null
+                })
+                addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams((8 * d).toInt(), 1) })
+                addView(heroName.apply { gravity = Gravity.START })
             })
-            gap(this, 10); addView(heroName); addView(heroTime)
+            gap(this, 4); addView(heroTime.apply { gravity = Gravity.START })
+            gap(this, 14)
             addView(View(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams((36 * d).toInt(), (1 * d).toInt()).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL; topMargin = (8 * d).toInt(); bottomMargin = (10 * d).toInt()
-                }
-                setBackgroundColor(heroGold)
+                layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt())
+                setBackgroundColor(Color.argb(50, 255, 255, 255))
             })
-            addView(heroCount); addView(status)
+            gap(this, 12)
+            addView(heroCount.apply { gravity = Gravity.START })
+            gap(this, 4)
+            addView(status.apply { gravity = Gravity.START })
         }
 
-        list.background = box(Color.argb(205, 255, 255, 255), 24f).apply { setStroke((1 * d).toInt(), Color.parseColor("#E5E7EB")) }
-        list.elevation = 2 * d
-        list.setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
+        list.background = box(Color.WHITE, 24f).apply { setStroke((1 * d).toInt(), Color.parseColor("#EEF2F0")) }
+        list.elevation = 1 * d
+        list.setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
 
         compass = CompassView(this).apply {
             contentDescription = "Kompas kiblat"
             val s = (228 * d).toInt(); layoutParams = LinearLayout.LayoutParams(s, s).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
-        qiblaHint = tv(18, ink).apply { gravity = Gravity.CENTER; typeface = tfMedium; text = "Tahan HP datar, putar badanmu…" }
+        qiblaHint = tv(17, ink).apply { gravity = Gravity.CENTER; typeface = tfMedium; text = "Tahan HP datar, putar badanmu…" }
         qiblaInfo = tv(12, sub).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.35f) }
         val qiblaCard = cardBox().apply {
             addView(tv(12, sub).apply { text = "ARAH KIBLAT"; gravity = Gravity.CENTER; letterSpacing = 0.28f; typeface = tfMedium })
@@ -179,23 +186,30 @@ class MainActivity : Activity(), SensorEventListener {
         }
 
         val refresh = Button(this).apply {
-            text = "Gunakan Lokasiku & Muat Ulang"; textSize = 16f; typeface = tfMedium; setAllCaps(false)
-            setTextColor(Color.parseColor("#FFFFFF"))
-            background = android.graphics.drawable.LayerDrawable(arrayOf(
-                GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.parseColor("#047857"), Color.parseColor("#065F46"))).apply { cornerRadius = 16 * d },
-                GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.argb(42, 255, 255, 255), Color.TRANSPARENT)).apply { cornerRadius = 16 * d }
-            ))
-            elevation = 3 * d
-            minimumHeight = (54 * d).toInt(); contentDescription = text
+            text = "Perbarui lokasi"; textSize = 15f; typeface = tfMedium; setAllCaps(false)
+            letterSpacing = 0.02f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = 28 * d; setColor(Color.parseColor("#047857")) }
+            stateListAnimator = null
+            elevation = 0f
+            minimumHeight = (52 * d).toInt(); contentDescription = "Perbarui lokasi dan jadwal"
             setOnClickListener { if (!fetching) { status.text = "Memuat jadwal…"; locate() } }
         }
 
-        // Dua halaman dalam satu layar: Jadwal (hero+daftar+tombol) dan Kiblat (dial) — halaman utama jadi pendek.
+        // Ayat hari ini: kartu tenang di bawah tombol, ikut berganti saat tanggal lewat tengah malam.
+        ayatArab = tv(19, ink).apply { gravity = Gravity.END; setLineSpacing(10f, 1.35f); textDirection = View.TEXT_DIRECTION_RTL }
+        ayatArti = tv(13, sub).apply { setLineSpacing(4f, 1.3f) }
+        ayatSumber = tv(12, gold).apply { typeface = tfMedium }
+        val ayatCard = cardBox().apply {
+            addView(tv(12, sub).apply { text = "AYAT HARI INI"; letterSpacing = 0.28f; typeface = tfMedium })
+            gap(this, 12); addView(ayatArab); gap(this, 12); addView(ayatArti); gap(this, 8); addView(ayatSumber)
+        }
+        updateAyat()
+
+        // Dua halaman dalam satu layar: Jadwal (hero+daftar+tombol+ayat) dan Kiblat (dial) — halaman utama jadi pendek.
         jadwalPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(hero); gap(this, 24); addView(list); gap(this, 24); addView(refresh)
+            addView(hero); gap(this, 16); addView(list); gap(this, 20); addView(refresh); gap(this, 16); addView(ayatCard)
         }
         kiblatPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE; addView(qiblaCard)
@@ -215,39 +229,42 @@ class MainActivity : Activity(), SensorEventListener {
                 addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams((10 * d).toInt(), 1) })
                 // Logo sudah huruf R: wordmark cukup "Akhirat" — dibaca utuh jadi RAkhirat tanpa dobel R.
                 addView(tv(24, ink, true).apply { text = "Akhirat" })
+                dateTv = tv(11, sub).apply {
+                    text = dateText(); letterSpacing = 0.02f; gravity = Gravity.END; setLineSpacing(2f, 1f)
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                addView(dateTv)
             })
-            dateTv = tv(12, sub).apply { text = dateText(); letterSpacing = 0.04f }
-            addView(dateTv)
-            gap(this, 24)
+            gap(this, 18)
             addView(FrameLayout(this@MainActivity).apply { addView(jadwalPage); addView(kiblatPage) })
-            gap(this, 24)
+            gap(this, 20)
         }
-        // Menu bawah: ikon + label, Jadwal | Kiblat.
-        navJadwalIcon = navIcon(R.drawable.ic_jadwal, gold)
-        navKiblatIcon = navIcon(R.drawable.ic_kiblat, Color.parseColor("#9CA3AF"))
-        navJadwal = tv(12, gold).apply {
-            text = "Jadwal"; gravity = Gravity.CENTER; typeface = tfBold; isClickable = false
+        // Menu bawah: ikon + label, Jadwal | Kiblat, satu pil lembut menandai tab aktif.
+        navJadwalIcon = navIcon(R.drawable.ic_jadwal, ink)
+        navKiblatIcon = navIcon(R.drawable.ic_kiblat, navIdle)
+        navJadwal = tv(11, ink).apply {
+            text = "Jadwal"; gravity = Gravity.CENTER; typeface = tfBold; isClickable = false; letterSpacing = 0.03f
         }
-        navKiblat = tv(12, Color.parseColor("#9CA3AF")).apply {
-            text = "Kiblat"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false
+        navKiblat = tv(11, navIdle).apply {
+            text = "Kiblat"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
         }
+        navJadwalItem = navItem(navJadwalIcon, navJadwal) { showPage(false) }
+        navKiblatItem = navItem(navKiblatIcon, navKiblat) { showPage(true) }
         val navBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = box(Color.argb(235, 255, 255, 255), 0f)
-            layoutParams = LinearLayout.LayoutParams(-1, (64 * d).toInt())
-            addView(navItem(navJadwalIcon, navJadwal) { showPage(false) }, LinearLayout.LayoutParams(0, -1, 1f))
-            addView(navItem(navKiblatIcon, navKiblat) { showPage(true) }, LinearLayout.LayoutParams(0, -1, 1f))
+            background = box(Color.WHITE, 0f)
+            layoutParams = LinearLayout.LayoutParams(-1, (68 * d).toInt())
+            addView(navJadwalItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((8 * d).toInt(), (8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt()) })
+            addView(navKiblatItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((4 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt()) })
         }
 
-        // Latar berlapis: gradien putih -> glow zamrud/emas -> konten. Orb di belakang kartu kaca memberi kedalaman.
+        // Latar: gradien putih -> hijau sangat tipis, tanpa orb/silau — bersih ala Swiss minimal.
         setContentView(FrameLayout(this).apply {
             addView(View(this@MainActivity).apply {
                 layoutParams = FrameLayout.LayoutParams(-1, -1)
                 background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#F0F7F3")))
+                    intArrayOf(Color.WHITE, Color.parseColor("#F7FAF9")))
             })
-            addView(orb(Color.argb(70, 4, 95, 70), 280, Gravity.TOP or Gravity.END, marginTop = -50, marginEnd = -70))
-            addView(orb(Color.argb(55, 180, 120, 40), 220, Gravity.BOTTOM or Gravity.START, marginTop = -40, marginEnd = -60))
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = FrameLayout.LayoutParams(-1, -1)
@@ -255,12 +272,14 @@ class MainActivity : Activity(), SensorEventListener {
                     layoutParams = LinearLayout.LayoutParams(-1, 0, 1f); addView(root)
                 })
                 addView(View(this@MainActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt()); setBackgroundColor(Color.parseColor("#E5E7EB"))
+                    layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt()); setBackgroundColor(Color.parseColor("#EEF2F0"))
                 })
                 addView(navBar)
             })
         })
 
+        // Halaman awal selalu Jadwal: pil + warna tab aktif harus sama sejak cold start, bukan baru benar setelah diketuk.
+        showPage(false)
         timesCache = Prayer.load(this); if (timesCache.isNotEmpty()) render(timesCache)
         locate()
     }
@@ -276,12 +295,15 @@ class MainActivity : Activity(), SensorEventListener {
         showKiblat = kiblat
         jadwalPage.visibility = if (kiblat) View.GONE else View.VISIBLE
         kiblatPage.visibility = if (kiblat) View.VISIBLE else View.GONE
-        navJadwal.setTextColor(if (kiblat) navIdle else gold)
+        val active = Color.parseColor("#047857")
+        navJadwal.setTextColor(if (kiblat) navIdle else active)
         navJadwal.typeface = if (kiblat) tfMedium else tfBold
-        navJadwalIcon.setColorFilter(if (kiblat) navIdle else gold)
-        navKiblat.setTextColor(if (kiblat) gold else navIdle)
+        navJadwalIcon.setColorFilter(if (kiblat) navIdle else active)
+        navKiblat.setTextColor(if (kiblat) active else navIdle)
         navKiblat.typeface = if (kiblat) tfBold else tfMedium
-        navKiblatIcon.setColorFilter(if (kiblat) gold else navIdle)
+        navKiblatIcon.setColorFilter(if (kiblat) active else navIdle)
+        navJadwalItem.background = if (kiblat) null else navPillBg()
+        navKiblatItem.background = if (kiblat) navPillBg() else null
         val sm = getSystemService(SensorManager::class.java)
         if (kiblat && resumed) registerSensors() else sm.unregisterListener(this)
     }
@@ -302,11 +324,24 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun dateText() =
-        SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id")).format(Date()) + "  ·  Kemenag RI"
+        SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id")).format(Date()) + "\nKemenag RI"
+
+    /** Isi kartu ayat dari hari ke-N; dipanggil saat start dan tiap ganti hari di tick. */
+    private fun updateAyat() {
+        val c = java.util.Calendar.getInstance()
+        val key = "${c.get(java.util.Calendar.YEAR)}-${c.get(java.util.Calendar.DAY_OF_YEAR)}"
+        if (key == ayatKey) return
+        ayatKey = key
+        val a = Ayat.hariIni()
+        ayatArab.text = a.arab
+        ayatArti.text = "\u201C${a.arti}\u201D"
+        ayatSumber.text = a.sumber
+    }
 
     private val tick = object : Runnable {
         override fun run() {
             dateTv.text = dateText() // header ikut ganti hari saat app terbuka melewati tengah malam
+            updateAyat()
             // Throttle 60s: fetch gagal (offline) tidak boleh di-retry tiap detik oleh tick.
             if (Prayer.isStale(this@MainActivity) && !fetching && System.currentTimeMillis() - lastFetchAt > 60_000) fetch()
             updateCountdown(); handler.postDelayed(this, 1000)
@@ -394,29 +429,22 @@ class MainActivity : Activity(), SensorEventListener {
             val past = !isNext && hasFuture && Prayer.at(time) < nowMs
             val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((20 * d).toInt(), (18 * d).toInt(), (20 * d).toInt(), (18 * d).toInt())
-                if (isNext) background = box(Color.parseColor("#D1FAE5"), 12f).apply {
+                setPadding((18 * d).toInt(), (15 * d).toInt(), (18 * d).toInt(), (15 * d).toInt())
+                if (isNext) background = box(Color.parseColor("#ECFDF5"), 14f).apply {
                     val lp = LinearLayout.LayoutParams(-1, -2); lp.setMargins((8 * d).toInt(), 0, (8 * d).toInt(), 0); layoutParams = lp
                 }
             }
-            val nameTv = tv(16, if (past) sub else ink, isNext).apply { text = Prayer.label(name); if (!isNext) typeface = tfMedium; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-            val timeTv = tv(16, if (isNext) gold else if (past) sub else ink, isNext).apply { text = Prayer.normalize(time) }
-            if (isNext) row.addView(View(this).apply {
-                layoutParams = LinearLayout.LayoutParams((3 * d).toInt(), -1).apply {
-                    rightMargin = (12 * d).toInt(); topMargin = (6 * d).toInt(); bottomMargin = (6 * d).toInt()
-                }
-                background = box(gold, 2f)
-            })
-            row.addView(nameTv)
-            if (isNext) {
-                row.addView(tv(9, gold).apply { text = "◆" })
-                row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams((10 * d).toInt(), 1) })
+            val nameTv = tv(15, if (past) sub else ink, isNext).apply { text = Prayer.label(name); if (!isNext) typeface = tfRegular; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+            val timeTv = tv(15, if (isNext) gold else if (past) sub else ink, isNext).apply {
+                text = Prayer.normalize(time); if (!isNext) typeface = tfMedium
+                if (isNext) setTextColor(Color.parseColor("#047857"))
             }
+            row.addView(nameTv)
             row.addView(timeTv)
             list.addView(row)
             if (name != avail.last()) list.addView(View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt()).apply { setMargins((20 * d).toInt(), 0, (20 * d).toInt(), 0) }
-                setBackgroundColor(Color.parseColor("#E5E7EB"))
+                layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt()).apply { setMargins((18 * d).toInt(), 0, (18 * d).toInt(), 0) }
+                setBackgroundColor(Color.parseColor("#F1F5F4"))
             })
         }
         updateCountdown()
