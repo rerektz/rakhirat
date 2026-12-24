@@ -52,9 +52,12 @@ class MainActivity : Activity(), SensorEventListener {
     private fun navPillBg() = GradientDrawable().apply {
         cornerRadius = 18 * resources.displayMetrics.density; setColor(Color.parseColor("#ECFDF5"))
     }
-    private var showKiblat = false; private var resumed = false
     private lateinit var ayatArab: TextView; private lateinit var ayatArti: TextView; private lateinit var ayatSumber: TextView
     private var ayatKey = ""
+    private lateinit var ayatPage: LinearLayout
+    private lateinit var navAyat: TextView; private lateinit var navAyatIcon: ImageView; private lateinit var navAyatItem: LinearLayout
+    private var ayatIdx = Ayat.indeksHariIni()
+    private var showKiblat = false; private var resumed = false
     private lateinit var dateTv: TextView
     private var lat = -6.2088; private var lon = 106.8456 // fallback Jakarta
     private var qibla = Prayer.qiblaBearing(lat, lon)
@@ -214,6 +217,11 @@ class MainActivity : Activity(), SensorEventListener {
         kiblatPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE; addView(qiblaCard)
         }
+        // Halaman Ayat: pembaca ayat pilihan, bisa geser maju/mundur lewat tombol.
+        ayatPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            addView(buildAyatPage())
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -236,26 +244,32 @@ class MainActivity : Activity(), SensorEventListener {
                 addView(dateTv)
             })
             gap(this, 18)
-            addView(FrameLayout(this@MainActivity).apply { addView(jadwalPage); addView(kiblatPage) })
+            addView(FrameLayout(this@MainActivity).apply { addView(jadwalPage); addView(kiblatPage); addView(ayatPage) })
             gap(this, 20)
         }
-        // Menu bawah: ikon + label, Jadwal | Kiblat, satu pil lembut menandai tab aktif.
+        // Menu bawah: ikon + label, Jadwal | Kiblat | Ayat, satu pil lembut menandai tab aktif.
         navJadwalIcon = navIcon(R.drawable.ic_jadwal, ink)
         navKiblatIcon = navIcon(R.drawable.ic_kiblat, navIdle)
+        navAyatIcon = navIcon(R.drawable.ic_ayat, navIdle)
         navJadwal = tv(11, ink).apply {
             text = "Jadwal"; gravity = Gravity.CENTER; typeface = tfBold; isClickable = false; letterSpacing = 0.03f
         }
         navKiblat = tv(11, navIdle).apply {
             text = "Kiblat"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
         }
-        navJadwalItem = navItem(navJadwalIcon, navJadwal) { showPage(false) }
-        navKiblatItem = navItem(navKiblatIcon, navKiblat) { showPage(true) }
+        navAyat = tv(11, navIdle).apply {
+            text = "Ayat"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
+        }
+        navJadwalItem = navItem(navJadwalIcon, navJadwal) { showPage(0) }
+        navKiblatItem = navItem(navKiblatIcon, navKiblat) { showPage(1) }
+        navAyatItem = navItem(navAyatIcon, navAyat) { showPage(2) }
         val navBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = box(Color.WHITE, 0f)
             layoutParams = LinearLayout.LayoutParams(-1, (68 * d).toInt())
-            addView(navJadwalItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((8 * d).toInt(), (8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt()) })
-            addView(navKiblatItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((4 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt()) })
+            addView(navJadwalItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((8 * d).toInt(), (8 * d).toInt(), (2 * d).toInt(), (8 * d).toInt()) })
+            addView(navKiblatItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((2 * d).toInt(), (8 * d).toInt(), (2 * d).toInt(), (8 * d).toInt()) })
+            addView(navAyatItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((2 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt()) })
         }
 
         // Latar: gradien putih -> hijau sangat tipis, tanpa orb/silau — bersih ala Swiss minimal.
@@ -279,7 +293,7 @@ class MainActivity : Activity(), SensorEventListener {
         })
 
         // Halaman awal selalu Jadwal: pil + warna tab aktif harus sama sejak cold start, bukan baru benar setelah diketuk.
-        showPage(false)
+        showPage(0)
         timesCache = Prayer.load(this); if (timesCache.isNotEmpty()) render(timesCache)
         locate()
     }
@@ -290,22 +304,60 @@ class MainActivity : Activity(), SensorEventListener {
         sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
     }
 
-    /** Pindah halaman Jadwal/Kiblat; sensor kompas hanya menyala di halaman Kiblat. */
-    private fun showPage(kiblat: Boolean) {
-        showKiblat = kiblat
-        jadwalPage.visibility = if (kiblat) View.GONE else View.VISIBLE
-        kiblatPage.visibility = if (kiblat) View.VISIBLE else View.GONE
+    /** Pindah halaman 0=Jadwal, 1=Kiblat, 2=Ayat; sensor kompas hanya menyala di halaman Kiblat. */
+    private fun showPage(page: Int) {
+        showKiblat = page == 1
+        jadwalPage.visibility = if (page == 0) View.VISIBLE else View.GONE
+        kiblatPage.visibility = if (page == 1) View.VISIBLE else View.GONE
+        ayatPage.visibility = if (page == 2) View.VISIBLE else View.GONE
         val active = Color.parseColor("#047857")
-        navJadwal.setTextColor(if (kiblat) navIdle else active)
-        navJadwal.typeface = if (kiblat) tfMedium else tfBold
-        navJadwalIcon.setColorFilter(if (kiblat) navIdle else active)
-        navKiblat.setTextColor(if (kiblat) active else navIdle)
-        navKiblat.typeface = if (kiblat) tfBold else tfMedium
-        navKiblatIcon.setColorFilter(if (kiblat) active else navIdle)
-        navJadwalItem.background = if (kiblat) null else navPillBg()
-        navKiblatItem.background = if (kiblat) navPillBg() else null
+        val items = listOf(Triple(navJadwal, navJadwalIcon, navJadwalItem), Triple(navKiblat, navKiblatIcon, navKiblatItem), Triple(navAyat, navAyatIcon, navAyatItem))
+        items.forEachIndexed { i, (label, icon, item) ->
+            val on = i == page
+            label.setTextColor(if (on) active else navIdle)
+            label.typeface = if (on) tfBold else tfMedium
+            icon.setColorFilter(if (on) active else navIdle)
+            item.background = if (on) navPillBg() else null
+        }
         val sm = getSystemService(SensorManager::class.java)
-        if (kiblat && resumed) registerSensors() else sm.unregisterListener(this)
+        if (showKiblat && resumed) registerSensors() else sm.unregisterListener(this)
+    }
+
+    /** Isi halaman Ayat: satu ayat besar + tombol Sebelumnya/Berikutnya + penghitung. */
+    private fun buildAyatPage(): LinearLayout {
+        val d = resources.displayMetrics.density
+        val arab = tv(24, ink).apply { gravity = Gravity.END; setLineSpacing(12f, 1.45f); textDirection = View.TEXT_DIRECTION_RTL }
+        val arti = tv(14, sub).apply { setLineSpacing(6f, 1.35f) }
+        val sumber = tv(13, gold).apply { typeface = tfMedium }
+        val counter = tv(11, navIdle).apply { gravity = Gravity.CENTER; letterSpacing = 0.08f; typeface = tfMedium }
+        val card = cardBox().apply {
+            addView(tv(12, sub).apply { text = "AYAT PILIHAN"; letterSpacing = 0.28f; typeface = tfMedium })
+            gap(this, 14); addView(arab); gap(this, 14); addView(arti); gap(this, 10); addView(sumber)
+        }
+        fun render() {
+            val a = Ayat.daftar[ayatIdx]
+            arab.text = a.arab; arti.text = "\u201C${a.arti}\u201D"; sumber.text = a.sumber
+            counter.text = "${ayatIdx + 1} / ${Ayat.daftar.size}"
+        }
+        fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
+            this.text = text; textSize = 13f; typeface = tfMedium; setAllCaps(false)
+            gravity = Gravity.CENTER; setTextColor(Color.parseColor("#047857"))
+            background = GradientDrawable().apply { cornerRadius = 24 * d; setColor(Color.parseColor("#ECFDF5")) }
+            isClickable = true; minimumHeight = (46 * d).toInt()
+            setOnClickListener { onClick() }
+        }
+        val prev = pill("Sebelumnya") { ayatIdx = (ayatIdx - 1 + Ayat.daftar.size) % Ayat.daftar.size; render() }
+        val next = pill("Berikutnya") { ayatIdx = (ayatIdx + 1) % Ayat.daftar.size; render() }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(prev, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(0, 0, (5 * d).toInt(), 0) })
+            addView(next, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((5 * d).toInt(), 0, 0, 0) })
+        }
+        render()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(card); gap(this, 14); addView(counter); gap(this, 14); addView(row)
+        }
     }
 
     // Sensor + tick hanya hidup saat foreground; kalau tidak, baterai terkuras walau layar mati.

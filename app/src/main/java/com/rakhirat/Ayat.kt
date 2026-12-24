@@ -59,4 +59,9 @@ object Ayat {
         val c = Calendar.getInstance().apply { timeInMillis = now }
         return daftar[c.get(Calendar.DAY_OF_YEAR) % daftar.size]
     }
+
+    fun indeksHariIni(now: Long = System.currentTimeMillis()): Int {
+        val c = Calendar.getInstance().apply { timeInMillis = now }
+        return c.get(Calendar.DAY_OF_YEAR) % daftar.size
+    }
 }
