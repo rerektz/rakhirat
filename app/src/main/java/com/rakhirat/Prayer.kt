@@ -1,0 +1,165 @@
+package com.rakhirat
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** Jadwal disimpan bersama tanggalnya ("date") — tanpa itu cache kemarin dipakai untuk hari ini dan alarm meleset tiap hari. */
+object Prayer {
+    val names = listOf("Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha")
+    val alarmNames = names - "Sunrise" // terbit bukan waktu azan
+    val labelId = mapOf("Fajr" to "Subuh", "Sunrise" to "Terbit", "Dhuhr" to "Dzuhur",
+        "Asr" to "Ashar", "Maghrib" to "Maghrib", "Isha" to "Isya")
+    fun label(name: String) = labelId[name] ?: name
+
+    private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("rakhirat", 0)
+
+    /** Tanggal jadwal dari API ("24 Dec 2024" -> "2024-12-24"); null bila format tak dikenal. */
+    fun apiDate(readable: String): String? {
+        val parsed = try { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).parse(readable.trim()) } catch (_: Exception) { null }
+        return parsed?.let { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(it) }
+    }
+
+    fun save(ctx: Context, times: Map<String, String>, date: String = today()) {
+        // commit(), bukan apply(): jadwal harus sudah tertulis sebelum HP mati/reboot.
+        prefs(ctx).edit()
+            .putString("times", times.entries.joinToString(";") { "${it.key}=${normalize(it.value)}" })
+            .putString("date", date).commit()
+    }
+    fun saveLoc(ctx: Context, lat: Double, lon: Double) =
+        prefs(ctx).edit().putString("lat", lat.toString()).putString("lon", lon.toString()).apply()
+    fun loc(ctx: Context): Pair<Double, Double> {
+        val p = prefs(ctx)
+        return (p.getString("lat", null)?.toDoubleOrNull() ?: -6.2088) to (p.getString("lon", null)?.toDoubleOrNull() ?: 106.8456)
+    }
+    fun isStale(ctx: Context) = prefs(ctx).getString("date", null) != today()
+
+    fun load(ctx: Context): LinkedHashMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        prefs(ctx).getString("times", "")?.split(";")
+            ?.forEach { val p = it.split("="); if (p.size == 2) out[p[0]] = normalize(p[1]) }
+        return out
+    }
+
+    /** "5:12" -> "05:12"; di luar rentang jam/menit atau rusak -> string apa adanya (at() menolaknya). */
+    fun normalize(t: String): String {
+        val p = t.trim().substringBefore(" ").split(":").mapNotNull { it.toIntOrNull() }
+        return if (p.size == 2 && p[0] in 0..23 && p[1] in 0..59) "%02d:%02d".format(p[0], p[1]) else t.trim()
+    }
+
+    /** Epoch millis "HH:mm" hari ini (+dayOffset); -1 bila format rusak atau di luar rentang. */
+    fun at(time: String, dayOffset: Int = 0): Long {
+        val p = normalize(time).split(":").mapNotNull { it.toIntOrNull() }
+        if (p.size != 2 || p[0] !in 0..23 || p[1] !in 0..59) return -1
+        return Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, p[0]); set(Calendar.MINUTE, p[1])
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0); add(Calendar.DAY_OF_YEAR, dayOffset)
+        }.timeInMillis
+    }
+
+    private val fetchInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Ambil jadwal segar dari Aladhan (method 20 = Kemenag RI), simpan + jadwalkan. Callback di thread pemanggil network.
+     *  Single-flight di level Prayer: fetch dari AzanReceiver dan MainActivity tidak boleh balapan menimpa prefs yang sama. */
+    fun fetchFresh(ctx: Context, lat: Double, lon: Double, done: (Boolean) -> Unit) {
+        if (!fetchInFlight.compareAndSet(false, true)) { done(false); return }
+        Thread {
+            var ok = false
+            var conn: HttpURLConnection? = null
+            try {
+                val ts = System.currentTimeMillis() / 1000
+                conn = (URL("https://api.aladhan.com/v1/timings/$ts?latitude=$lat&longitude=$lon&method=20")
+                    .openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10000; readTimeout = 10000
+                }
+                if (conn.responseCode == 200) {
+                    val data = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONObject("data")
+                    val timings = data.getJSONObject("timings")
+                    val times = names.mapNotNull { n -> timings.optString(n).takeIf { it.isNotBlank() }?.let { n to it } }.toMap()
+                    // Validasi isi, bukan cuma jumlah: "abc"/"25:99" dari server tak boleh tersimpan sebagai jadwal.
+                    // Tanggal disimpan dari API, bukan jam HP: jadwal berlaku untuk hari di lokasi itu.
+                    val date = data.optJSONObject("date")?.optJSONObject("gregorian")?.optString("date")?.let { apiDate(it) } ?: today()
+                    if (times.size == names.size && times.values.all { at(it) >= 0 }) { save(ctx, times, date); saveLoc(ctx, lat, lon); ok = true }
+                }
+            } catch (_: Exception) { /* offline: pakai cache lama */ } finally { conn?.disconnect() }
+            try { scheduleAll(ctx) } catch (_: Exception) { /* alarm exact bisa ditolak OS; jadwal lama tetap ada */ }
+            fetchInFlight.set(false) // lepas sebelum callback supaya refetch (dirtyLoc) bisa mulai
+            done(ok) // selalu panggil: AzanReceiver.waiting goAsync().finish() menunggu ini
+        }.start()
+    }
+
+    fun scheduleAll(ctx: Context) {
+        val times = load(ctx); if (times.isEmpty()) return
+        ensureChannel(ctx)
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        alarmNames.forEachIndexed { i, name ->
+            val t = times[name] ?: return@forEachIndexed
+            var at = nextAt(t, System.currentTimeMillis()); if (at < 0) return@forEachIndexed
+            val intent = Intent(ctx, AzanReceiver::class.java).putExtra("name", name)
+            val pi = PendingIntent.getBroadcast(ctx, i, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            try {
+                if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            } catch (_: SecurityException) { // izin exact dicabut di antara cek dan pasang alarm
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            }
+        }
+    }
+
+    fun ensureChannel(ctx: Context) {
+        val ch = NotificationChannel("azan", "Pengingat Azan", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Diberitahukan saat waktu sholat tiba"
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC // isi terlihat di lockscreen, bukan cuma "1 notifikasi"
+            enableVibration(true); vibrationPattern = longArrayOf(0, 200, 100, 200)
+        }
+        ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+    }
+
+    fun qiblaBearing(lat: Double, lon: Double): Double {
+        val kaabaLat = Math.toRadians(21.4225); val kaabaLon = Math.toRadians(39.8262)
+        val latR = Math.toRadians(lat); val dLon = kaabaLon - Math.toRadians(lon)
+        val y = Math.sin(dLon) * Math.cos(kaabaLat)
+        val x = Math.cos(latR) * Math.sin(kaabaLat) - Math.sin(latR) * Math.cos(kaabaLat) * Math.cos(dLon)
+        return (Math.toDegrees(Math.atan2(y, x)) + 360) % 360
+    }
+
+    /** Epoch alarm berikutnya untuk "HH:mm": hari ini bila belum lewat, selain itu besok. -1 bila tak valid. */
+    fun nextAt(time: String, nowMs: Long): Long {
+        val t = at(time); if (t < 0) return -1
+        return if (t > nowMs) t else at(time, 1)
+    }
+
+    /** Sholat berikutnya dari jadwal: (nama, epochMs, besok?) — besok=true bila semua waktu hari ini sudah lewat. */
+    fun nextPrayer(times: Map<String, String>, nowMs: Long): Triple<String, Long, Boolean>? {
+        val valid = names.mapNotNull { n -> times[n]?.let { n to at(it) } }.filter { it.second >= 0 }
+        valid.firstOrNull { it.second > nowMs }?.let { return Triple(it.first, it.second, false) }
+        val first = valid.firstOrNull() ?: return null
+        val tomorrow = at(times[first.first] ?: return null, 1); if (tomorrow < 0) return null
+        return Triple(first.first, tomorrow, true)
+    }
+
+    /** Selisih sudut terkecil -180..180 (target - azimuth). */
+    fun angleDelta(targetDeg: Double, azimuthDeg: Double): Double = ((targetDeg - azimuthDeg + 540) % 360) - 180
+
+    /** Geser target sebesar kelipatan 360 sampai dekat dengan rotasi sekarang, supaya panah tak berputar penuh. */
+    fun unwrap(target: Double, currentRotation: Double): Double {
+        var t = target
+        while (t - currentRotation > 180) t -= 360
+        while (t - currentRotation < -180) t += 360
+        return t
+    }
+}

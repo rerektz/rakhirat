@@ -1,0 +1,451 @@
+package com.rakhirat
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.GradientDrawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.*
+
+class MainActivity : Activity(), SensorEventListener {
+    // Gaya A Bersih Hijau (pilihan user): putih + zamrud #047857, Manrope semua — tanpa serif, tanpa emas.
+    private val bg = Color.parseColor("#FFFFFF")
+    private val ink = Color.parseColor("#111827"); private val sub = Color.parseColor("#6B7280")
+    private val accent = Color.parseColor("#6B7280"); private val gold = Color.parseColor("#047857")
+    private val heroGold = Color.parseColor("#6EE7B7"); private val heroInk = Color.parseColor("#FFFFFF")
+
+    private lateinit var list: LinearLayout
+    private lateinit var heroName: TextView; private lateinit var heroTime: TextView
+    private lateinit var heroCount: TextView; private lateinit var status: TextView
+    private lateinit var compass: CompassView; private lateinit var qiblaInfo: TextView; private lateinit var qiblaHint: TextView
+    private lateinit var dateTv: TextView
+    private var lat = -6.2088; private var lon = 106.8456 // fallback Jakarta
+    private var qibla = Prayer.qiblaBearing(lat, lon)
+    private val handler = Handler(Looper.getMainLooper())
+    private var accel: FloatArray? = null; private var magnet: FloatArray? = null
+    private val rotMatrix = FloatArray(9); private val orientValues = FloatArray(3) // dipakai ulang: event sensor ~50Hz
+    private var smoothAzimuth: Double? = null
+    private var timesCache: Map<String, String> = emptyMap()
+    private var fetching = false
+    private var lastFetchAt = 0L
+    private var dirtyLoc = false // lokasi berubah di tengah fetch: ulangi sekali selesai
+    private var compassBad = false
+    private var lastHint = ""
+
+    private fun box(color: Int, radiusDp: Float): GradientDrawable {
+        val d = resources.displayMetrics.density
+        return GradientDrawable().apply { setColor(color); cornerRadius = radiusDp * d }
+    }
+    // Font lokal (res/font): Marcellus display + Manrope body. Bold = file Manrope-Bold asli, bukan faux-bold Roboto.
+    private val tfRegular by lazy { resources.getFont(R.font.manrope_regular) }
+    private val tfMedium by lazy { resources.getFont(R.font.manrope_medium) }
+    private val tfBold by lazy { resources.getFont(R.font.manrope_bold) }
+    private val tfLight by lazy { resources.getFont(R.font.manrope_light) }
+
+
+    /** Bola cahaya lembut di belakang kartu: gradien radial ke transparan, memberi kedalaman kaca tanpa blur mahal. */
+    private fun orb(alphaColor: Int, sizeDp: Int, gravity: Int, marginTop: Int = 0, marginEnd: Int = 0): View =
+        View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; gradientType = GradientDrawable.RADIAL_GRADIENT
+                colors = intArrayOf(alphaColor, Color.TRANSPARENT)
+            }
+            val d = resources.displayMetrics.density; val s = (sizeDp * d).toInt()
+            layoutParams = FrameLayout.LayoutParams(s, s).apply {
+                this.gravity = gravity; topMargin = (marginTop * d).toInt(); rightMargin = (marginEnd * d).toInt(); leftMargin = (marginEnd * d).toInt()
+            }
+        }
+
+    /** Kartu putih semi-transparan berbatas rambut + elevasi tipis: efek kaca di atas glow latar. */
+    private fun cardBox(): LinearLayout {
+        val d = resources.displayMetrics.density
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = box(Color.argb(205, 255, 255, 255), 24f).apply { setStroke((1 * d).toInt(), Color.parseColor("#E5E7EB")) }
+            elevation = 3 * d
+            setPadding((20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt())
+        }
+    }
+
+    private fun tv(size: Int, color: Int = ink, bold: Boolean = false) = TextView(this).apply {
+        textSize = size.toFloat(); setTextColor(color); typeface = if (bold) tfBold else tfRegular
+    }
+    private fun gap(parent: LinearLayout, dp: Int) =
+        parent.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, (dp * resources.displayMetrics.density).toInt()) })
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.POST_NOTIFICATIONS), 1)
+        // Settings exact-alarm hanya sekali, bukan setiap cold start.
+        if (Build.VERSION.SDK_INT >= 31 && !getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
+            && !getSharedPreferences("rakhirat", 0).getBoolean("askedExact", false)) {
+            getSharedPreferences("rakhirat", 0).edit().putBoolean("askedExact", true).apply()
+            startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+        }
+
+        val d = resources.displayMetrics.density; val pad = (20 * d).toInt()
+        // Skala modular 12 / 16 / 18 / 24 / display: label mikro 12 letterspaced, isi 16, penekanan 18, wordmark 24, jam 72.
+        heroName = tv(12, heroGold).apply { gravity = Gravity.CENTER; letterSpacing = 0.28f; typeface = tfMedium; text = "MEMUAT JADWAL" }
+        heroTime = tv(72, heroInk).apply { gravity = Gravity.CENTER; typeface = tfLight; includeFontPadding = false; setLineSpacing(0f, 0.95f); text = "--:--" }
+        heroCount = tv(16, Color.parseColor("#ECFDF5")).apply { gravity = Gravity.CENTER; typeface = tfMedium }
+        status = tv(12, Color.parseColor("#6EE7B7")).apply { gravity = Gravity.CENTER; text = "Memuat jadwal…" }
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+
+        // Hero = satu-satunya blok gelap: segmen langsung terbaca dari warna, bukan dari border.
+        val hero = cardBox().apply {
+            // Kaca zamrud: gradien dasar + lapisan sheen putih diagonal transparan di atasnya.
+            val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(238, 6, 95, 70), Color.argb(238, 4, 67, 52))).apply {
+                cornerRadius = 24 * d; setStroke((1 * d).toInt(), Color.argb(110, 255, 255, 255))
+            }
+            val sheen = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.argb(46, 255, 255, 255), Color.TRANSPARENT)).apply { cornerRadius = 24 * d }
+            // Frame emas tipis di dalam tepi hero — detail kecil khas barang mewah, dipakai sekali saja.
+            val frame = GradientDrawable().apply {
+                cornerRadius = 18 * d; setStroke((1 * d).toInt(), Color.argb(140, 217, 180, 91)); setColor(Color.TRANSPARENT)
+            }
+            background = android.graphics.drawable.LayerDrawable(arrayOf(base, sheen, frame)).apply {
+                val ins = (6 * d).toInt(); setLayerInset(2, ins, ins, ins, ins)
+            }
+            elevation = 8 * d
+            addView(CrescentView(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, (26 * d).toInt()); contentDescription = null
+            })
+            gap(this, 10); addView(heroName); addView(heroTime)
+            addView(View(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams((36 * d).toInt(), (1 * d).toInt()).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL; topMargin = (8 * d).toInt(); bottomMargin = (10 * d).toInt()
+                }
+                setBackgroundColor(heroGold)
+            })
+            addView(heroCount); addView(status)
+        }
+
+        list.background = box(Color.argb(205, 255, 255, 255), 24f).apply { setStroke((1 * d).toInt(), Color.parseColor("#E5E7EB")) }
+        list.elevation = 2 * d
+        list.setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
+
+        compass = CompassView(this).apply {
+            contentDescription = "Kompas kiblat"
+            val s = (228 * d).toInt(); layoutParams = LinearLayout.LayoutParams(s, s).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        }
+        qiblaHint = tv(18, ink).apply { gravity = Gravity.CENTER; typeface = tfMedium; text = "Tahan HP datar, putar badanmu…" }
+        qiblaInfo = tv(12, sub).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.35f) }
+        val qiblaCard = cardBox().apply {
+            addView(tv(12, sub).apply { text = "ARAH KIBLAT"; gravity = Gravity.CENTER; letterSpacing = 0.28f; typeface = tfMedium })
+            gap(this, 16); addView(compass); gap(this, 14); addView(qiblaHint); addView(qiblaInfo)
+        }
+
+        val refresh = Button(this).apply {
+            text = "Gunakan Lokasiku & Muat Ulang"; textSize = 16f; typeface = tfMedium; setAllCaps(false)
+            setTextColor(Color.parseColor("#FFFFFF"))
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#047857"), Color.parseColor("#065F46"))).apply { cornerRadius = 16 * d },
+                GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.argb(42, 255, 255, 255), Color.TRANSPARENT)).apply { cornerRadius = 16 * d }
+            ))
+            elevation = 3 * d
+            minimumHeight = (54 * d).toInt(); contentDescription = text
+            setOnClickListener { if (!fetching) { status.text = "Memuat jadwal…"; locate() } }
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            // targetSdk 36 memaksa edge-to-edge: tambah ruang status bar agar konten tak tertutup jam sistem.
+            setPadding(pad, pad + (28 * d).toInt(), pad, pad)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.logo_r); contentDescription = "Logo RCanvas"
+                    adjustViewBounds = true
+                    layoutParams = LinearLayout.LayoutParams((30 * d).toInt(), (25 * d).toInt())
+                })
+                addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams((10 * d).toInt(), 1) })
+                // Logo sudah huruf R: wordmark cukup "Akhirat" — dibaca utuh jadi RAkhirat tanpa dobel R.
+                addView(tv(24, ink, true).apply { text = "Akhirat" })
+            })
+            dateTv = tv(12, sub).apply { text = dateText(); letterSpacing = 0.04f }
+            addView(dateTv)
+            gap(this, 32); addView(hero); gap(this, 32); addView(list); gap(this, 32)
+            addView(qiblaCard); gap(this, 28); addView(refresh); gap(this, 32)
+        }
+        // Latar berlapis: gradien putih -> glow zamrud/emas -> konten. Orb di belakang kartu kaca memberi kedalaman.
+        setContentView(FrameLayout(this).apply {
+            addView(View(this@MainActivity).apply {
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+                background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#F0F7F3")))
+            })
+            addView(orb(Color.argb(70, 4, 95, 70), 280, Gravity.TOP or Gravity.END, marginTop = -50, marginEnd = -70))
+            addView(orb(Color.argb(55, 180, 120, 40), 220, Gravity.BOTTOM or Gravity.START, marginTop = -40, marginEnd = -60))
+            addView(ScrollView(this@MainActivity).apply { addView(root) })
+        })
+
+        timesCache = Prayer.load(this); if (timesCache.isNotEmpty()) render(timesCache)
+        locate()
+    }
+
+    // Sensor + tick hanya hidup saat foreground; kalau tidak, baterai terkuras walau layar mati.
+    override fun onResume() {
+        super.onResume()
+        handler.post(tick)
+        val sm = getSystemService(SensorManager::class.java)
+        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(tick)
+        getSystemService(SensorManager::class.java).unregisterListener(this)
+        super.onPause()
+    }
+
+    private fun dateText() =
+        SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id")).format(Date()) + "  ·  Kemenag RI"
+
+    private val tick = object : Runnable {
+        override fun run() {
+            dateTv.text = dateText() // header ikut ganti hari saat app terbuka melewati tengah malam
+            // Throttle 60s: fetch gagal (offline) tidak boleh di-retry tiap detik oleh tick.
+            if (Prayer.isStale(this@MainActivity) && !fetching && System.currentTimeMillis() - lastFetchAt > 60_000) fetch()
+            updateCountdown(); handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun locate() {
+        fun use(latLng: Pair<Double, Double>?) {
+            if (latLng != null) { lat = latLng.first; lon = latLng.second }
+            qibla = Prayer.qiblaBearing(lat, lon)
+            qiblaInfo.text = "Kiblat %.1f° dari utara · %s\nLat %.4f, Lon %.4f".format(
+                qibla, if (latLng != null) "lokasi GPS" else "Jakarta (fallback)", lat, lon)
+        }
+        val hasFine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) { // pilihan "Approximate" Android 12+ memberi COARSE saja; itu tetap lokasi yang usable
+            if (Prayer.load(this).isNotEmpty()) { val p = Prayer.loc(this); lat = p.first; lon = p.second; use(p) } else use(null)
+            fetch(); return
+        }
+        try {
+            val lm = getSystemService(LocationManager::class.java)
+            val provider = if (hasFine) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER // GPS wajib FINE
+            if (Build.VERSION.SDK_INT >= 30) { // lokasi terkini, bukan last-known berumur jam-jaman
+                fetch() // jangan tunggu GPS (bisa 30 dtk+): jadwal dari lokasi tersimpan dulu, callback memicu refetch
+                lm.getCurrentLocation(provider, null, mainExecutor) { loc ->
+                    use(loc?.let { it.latitude to it.longitude })
+                    if (fetching) dirtyLoc = true else fetch()
+                }
+            }
+            else {
+                val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                use(loc?.let { it.latitude to it.longitude }); fetch()
+            }
+        } catch (_: SecurityException) { use(null); fetch() }
+    }
+
+    override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, grants: IntArray) {
+        super.onRequestPermissionsResult(req, perms, grants)
+        if (req == 1) locate() // izin baru tiba setelah onCreate; tanpa ini run pertama selalu fallback
+    }
+
+    private fun fetch() {
+        if (fetching || isFinishing) return // cegah spam tap = thread network ganda
+        fetching = true; lastFetchAt = System.currentTimeMillis()
+        val ctx = applicationContext
+        Prayer.fetchFresh(ctx, lat, lon) { ok ->
+            runOnUiThread {
+                fetching = false
+                if (isFinishing) return@runOnUiThread
+                if (dirtyLoc) { dirtyLoc = false; fetch(); return@runOnUiThread }
+                timesCache = Prayer.load(ctx)
+                if (timesCache.isNotEmpty()) render(timesCache)
+                val notifOff = Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                val exactOff = Build.VERSION.SDK_INT >= 31 &&
+                    !getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
+                status.text = when {
+                    !ok && timesCache.isEmpty() -> "Gagal memuat (perlu internet)."
+                    notifOff -> "Jadwal tampil, tapi notifikasi azan belum diizinkan."
+                    exactOff -> "Azan mungkin molor — ketuk untuk aktifkan izin alarm exact."
+                    !ok -> "Offline — menampilkan jadwal terakhir."
+                    else -> "Jadwal terpasang · azan akan dinotifikasikan"
+                }
+                // Sekali ditolak, flag askedExact membuat app tak pernah menanyakan lagi; status yang bisa diketuk adalah jalan pulangnya.
+                status.setOnClickListener(if (exactOff) {
+                    { startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)) }
+                } else null)
+                status.isClickable = exactOff
+            }
+        }
+    }
+
+    private fun render(times: Map<String, String>) {
+        val d = resources.displayMetrics.density
+        val nowMs = System.currentTimeMillis()
+        val avail = Prayer.names.filter { (times[it]?.let { t -> Prayer.at(t) } ?: -1L) >= 0 }
+        if (avail.isEmpty()) return
+        list.visibility = View.VISIBLE
+        val next = avail.firstOrNull { Prayer.at(times[it]!!) > nowMs } ?: avail.first()
+        val hasFuture = avail.any { Prayer.at(times[it]!!) > nowMs }
+        list.removeAllViews()
+        avail.forEach { name ->
+            val time = times[name]!!
+            val isNext = name == next
+            val past = !isNext && hasFuture && Prayer.at(time) < nowMs
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((20 * d).toInt(), (18 * d).toInt(), (20 * d).toInt(), (18 * d).toInt())
+                if (isNext) background = box(Color.parseColor("#D1FAE5"), 12f).apply {
+                    val lp = LinearLayout.LayoutParams(-1, -2); lp.setMargins((8 * d).toInt(), 0, (8 * d).toInt(), 0); layoutParams = lp
+                }
+            }
+            val nameTv = tv(16, if (past) sub else ink, isNext).apply { text = Prayer.label(name); if (!isNext) typeface = tfMedium; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+            val timeTv = tv(16, if (isNext) gold else if (past) sub else ink, isNext).apply { text = Prayer.normalize(time) }
+            if (isNext) row.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams((3 * d).toInt(), -1).apply {
+                    rightMargin = (12 * d).toInt(); topMargin = (6 * d).toInt(); bottomMargin = (6 * d).toInt()
+                }
+                background = box(gold, 2f)
+            })
+            row.addView(nameTv)
+            if (isNext) {
+                row.addView(tv(9, gold).apply { text = "◆" })
+                row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams((10 * d).toInt(), 1) })
+            }
+            row.addView(timeTv)
+            list.addView(row)
+            if (name != avail.last()) list.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt()).apply { setMargins((20 * d).toInt(), 0, (20 * d).toInt(), 0) }
+                setBackgroundColor(Color.parseColor("#E5E7EB"))
+            })
+        }
+        updateCountdown()
+    }
+
+    private fun updateCountdown() {
+        val times = timesCache; if (times.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
+        val (name, atMs, tomorrow) = Prayer.nextPrayer(times, nowMs) ?: return
+        heroName.text = "SHOLAT BERIKUTNYA · ${Prayer.label(name).uppercase()}"
+        heroTime.text = Prayer.normalize(times[name] ?: "")
+        val diff = atMs - nowMs
+        heroCount.text = "dalam %d:%02d:%02d lagi%s".format(diff / 3600000, (diff / 60000) % 60, (diff / 1000) % 60, if (tomorrow) " (besok)" else "")
+    }
+
+    override fun onSensorChanged(e: SensorEvent) {
+        if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) accel = e.values.clone()
+        if (e.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) magnet = e.values.clone()
+        val a = accel ?: return; val m = magnet ?: return
+        if (!SensorManager.getRotationMatrix(rotMatrix, null, a, m)) return
+        val raw = (Math.toDegrees(SensorManager.getOrientation(rotMatrix, orientValues)[0].toDouble()) + 360) % 360
+        val prev = smoothAzimuth
+        val rad = Math.toRadians(raw)
+        val sm = if (prev == null) raw else {
+            val p = Math.toRadians(prev)
+            (Math.toDegrees(atan2(sin(p) * 0.75 + sin(rad) * 0.25, cos(p) * 0.75 + cos(rad) * 0.25)) + 360) % 360
+        }
+        smoothAzimuth = sm
+        val delta = Prayer.angleDelta(qibla, sm) // positif = kiblat di kanan
+        val ad = abs(delta).roundToInt()
+        compass.azimuthDeg = sm.toFloat(); compass.qiblaDeg = qibla.toFloat()
+        compass.aligned = ad < 4 && !compassBad; compass.invalidate()
+        val hint = when {
+            compassBad -> "Kompas tidak akurat — jauhkan HP dari magnet/logam"
+            ad < 4 -> "Pas — kamu sudah menghadap kiblat"
+            ad < 12 -> "Hampir pas · ${if (delta > 0) "kanan" else "kiri"} $ad° lagi"
+            else -> "Putar ke ${if (delta > 0) "kanan" else "kiri"} $ad°"
+        }
+        if (hint != lastHint) { lastHint = hint; qiblaHint.text = hint } // sensor ~50Hz; teks hanya berubah bila derajat berubah
+    }
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {
+        compassBad = a == SensorManager.SENSOR_STATUS_UNRELIABLE || a == SensorManager.SENSOR_STATUS_NO_CONTACT
+    }
+}
+
+/** Ornamen bulan sabit emas kecil untuk hero. */
+class CrescentView(ctx: android.content.Context) : View(ctx) {
+    private val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6EE7B7") }
+    private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#065F46") }
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f; val cy = height / 2f; val r = height * 0.42f
+        c.drawCircle(cx, cy, r, goldPaint)
+        c.drawCircle(cx + r * 0.45f, cy - r * 0.25f, r * 0.82f, cutPaint)
+        // Bintang empat sudut kecil di ujung bulan.
+        val sx = cx + r * 0.95f; val sy = cy - r * 0.85f; val s = r * 0.20f
+        val star = Path().apply {
+            moveTo(sx, sy - s); quadTo(sx, sy, sx + s, sy); quadTo(sx, sy, sx, sy + s)
+            quadTo(sx, sy, sx - s, sy); quadTo(sx, sy, sx, sy - s); close()
+        }
+        c.drawPath(star, goldPaint)
+    }
+}
+
+/** Dial kompas: ring emas, tick 15°, label arah mata angin berputar mengikuti azimuth, penanda Ka'bah di bearing kiblat. */
+class CompassView(ctx: android.content.Context) : View(ctx) {
+    var azimuthDeg = 0f; var qiblaDeg = 295f; var aligned = false
+    private val displayTf = ctx.resources.getFont(R.font.manrope_medium)
+    private fun p(color: Int, stroke: Float = 0f) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color; if (stroke > 0f) { style = Paint.Style.STROKE; strokeWidth = stroke }
+        textAlign = Paint.Align.CENTER
+    }
+    override fun onDraw(c: Canvas) {
+        val d = resources.displayMetrics.density
+        val cx = width / 2f; val cy = height / 2f; val r = min(width, height) / 2f - 10 * d
+        val gold = Color.parseColor("#047857"); val muted = Color.parseColor("#6B7280")
+        c.drawCircle(cx, cy, r, p(Color.WHITE))
+        c.drawCircle(cx, cy, r, p(if (aligned) gold else Color.parseColor("#D1D5DB"), 1.5f * d))
+        val ringColor = if (aligned) gold else muted
+        c.save(); c.rotate(-azimuthDeg, cx, cy)
+        val tickPaint = p(Color.parseColor("#C3CAD2"), 1 * d)
+        val labelPaint = p(Color.parseColor("#6B7280")).apply { textSize = 13 * d; typeface = displayTf }
+        for (deg in 0 until 360 step 15) {
+            val rad = Math.toRadians(deg.toDouble()); val long = deg % 90 == 0
+            val r1 = r - (if (long) 16 * d else 10 * d)
+            c.drawLine(cx + (sin(rad) * r1).toFloat(), cy - (cos(rad) * r1).toFloat(),
+                cx + (sin(rad) * r).toFloat(), cy - (cos(rad) * r).toFloat(), tickPaint)
+        }
+        listOf("U" to 0, "T" to 90, "S" to 180, "B" to 270).forEach { (label, deg) ->
+            val rad = Math.toRadians(deg.toDouble()); val rl = r - 26 * d
+            c.drawText(label, cx + (sin(rad) * rl).toFloat(), cy - (cos(rad) * rl).toFloat() + 4 * d, labelPaint)
+        }
+        // Penanda Ka'bah pada bearing kiblat (di koordinat dial yang berputar).
+        val q = Math.toRadians(qiblaDeg.toDouble()); val rq = r - 18 * d
+        val qx = cx + (sin(q) * rq).toFloat(); val qy = cy - (cos(q) * rq).toFloat()
+        c.save(); c.translate(qx, qy); c.rotate(qiblaDeg)
+        val s = 11 * d
+        c.drawRoundRect(-s, -s, s, s, 3 * d, 3 * d, p(Color.parseColor("#111827")))
+        c.drawRect(-s, -s * 0.55f, s, -s * 0.1f, p(Color.parseColor("#FBBF24")))
+        c.restore()
+        c.restore()
+        // Penanda atas tetap: segitiga emas = arah hadap HP sekarang.
+        val tri = Path().apply {
+            moveTo(cx, cy - r - 2 * d); lineTo(cx - 7 * d, cy - r - 14 * d); lineTo(cx + 7 * d, cy - r - 14 * d); close()
+        }
+        c.drawPath(tri, p(ringColor))
+        c.drawCircle(cx, cy, 5 * d, p(ringColor))
+    }
+}
