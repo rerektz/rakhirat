@@ -206,10 +206,10 @@ class MainActivity : Activity(), SensorEventListener {
         }
         updateAyat()
 
-        // Dua halaman dalam satu layar: Jadwal (hero+daftar+tombol+ayat) dan Kiblat (dial) — halaman utama jadi pendek.
+        // Dua halaman dalam satu layar: Jadwal (ayat + hero + daftar + tombol) dan Kiblat (dial) — halaman utama jadi pendek.
         jadwalPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(hero); gap(this, 16); addView(list); gap(this, 20); addView(refresh); gap(this, 16); addView(ayatCard)
+            addView(ayatCard); gap(this, 16); addView(hero); gap(this, 16); addView(list); gap(this, 20); addView(refresh)
         }
         kiblatPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE; addView(qiblaCard)
