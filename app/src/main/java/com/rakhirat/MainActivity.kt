@@ -57,6 +57,14 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var ayatPage: LinearLayout
     private lateinit var navAyat: TextView; private lateinit var navAyatIcon: ImageView; private lateinit var navAyatItem: LinearLayout
     private var ayatIdx = Ayat.indeksHariIni()
+    private lateinit var kalPage: LinearLayout; private lateinit var tasbihPage: LinearLayout
+    private lateinit var navKal: TextView; private lateinit var navKalIcon: ImageView; private lateinit var navKalItem: LinearLayout
+    private lateinit var navTasbih: TextView; private lateinit var navTasbihIcon: ImageView; private lateinit var navTasbihItem: LinearLayout
+    private lateinit var kalHijri: TextView; private lateinit var kalMasehi: TextView; private lateinit var kalEvent: TextView
+    private lateinit var kalGrid: LinearLayout; private lateinit var kalPrev: TextView; private lateinit var kalNext: TextView
+    private var kalYear = Hijri.hariIni().tahun; private var kalMonth = Hijri.hariIni().bulan
+    private lateinit var tasbihCount: TextView; private lateinit var tasbihTarget: TextView; private lateinit var tasbihDots: LinearLayout
+    private var tasbihN = 0; private var tasbihTargetN = 33
     private var showKiblat = false; private var resumed = false
     private lateinit var dateTv: TextView
     private var lat = -6.2088; private var lon = 106.8456 // fallback Jakarta
@@ -222,6 +230,14 @@ class MainActivity : Activity(), SensorEventListener {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             addView(buildAyatPage())
         }
+        kalPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            addView(buildKalenderPage())
+        }
+        tasbihPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            addView(buildTasbihPage())
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -244,32 +260,45 @@ class MainActivity : Activity(), SensorEventListener {
                 addView(dateTv)
             })
             gap(this, 18)
-            addView(FrameLayout(this@MainActivity).apply { addView(jadwalPage); addView(kiblatPage); addView(ayatPage) })
+            addView(FrameLayout(this@MainActivity).apply { addView(jadwalPage); addView(kiblatPage); addView(ayatPage); addView(kalPage); addView(tasbihPage) })
             gap(this, 20)
         }
-        // Menu bawah: ikon + label, Jadwal | Kiblat | Ayat, satu pil lembut menandai tab aktif.
+        // Menu bawah: ikon + label, Jadwal | Kiblat | Ayat | Kalender | Tasbih, satu pil lembut menandai tab aktif.
         navJadwalIcon = navIcon(R.drawable.ic_jadwal, ink)
         navKiblatIcon = navIcon(R.drawable.ic_kiblat, navIdle)
         navAyatIcon = navIcon(R.drawable.ic_ayat, navIdle)
-        navJadwal = tv(11, ink).apply {
+        navKalIcon = navIcon(R.drawable.ic_kalender, navIdle)
+        navTasbihIcon = navIcon(R.drawable.ic_tasbih, navIdle)
+        navJadwal = tv(10, ink).apply {
             text = "Jadwal"; gravity = Gravity.CENTER; typeface = tfBold; isClickable = false; letterSpacing = 0.03f
         }
-        navKiblat = tv(11, navIdle).apply {
+        navKiblat = tv(10, navIdle).apply {
             text = "Kiblat"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
         }
-        navAyat = tv(11, navIdle).apply {
+        navAyat = tv(10, navIdle).apply {
             text = "Ayat"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
+        }
+        navKal = tv(10, navIdle).apply {
+            text = "Kalender"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
+        }
+        navTasbih = tv(10, navIdle).apply {
+            text = "Tasbih"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
         }
         navJadwalItem = navItem(navJadwalIcon, navJadwal) { showPage(0) }
         navKiblatItem = navItem(navKiblatIcon, navKiblat) { showPage(1) }
         navAyatItem = navItem(navAyatIcon, navAyat) { showPage(2) }
+        navKalItem = navItem(navKalIcon, navKal) { showPage(3) }
+        navTasbihItem = navItem(navTasbihIcon, navTasbih) { showPage(4) }
         val navBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = box(Color.WHITE, 0f)
             layoutParams = LinearLayout.LayoutParams(-1, (68 * d).toInt())
-            addView(navJadwalItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((8 * d).toInt(), (8 * d).toInt(), (2 * d).toInt(), (8 * d).toInt()) })
-            addView(navKiblatItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((2 * d).toInt(), (8 * d).toInt(), (2 * d).toInt(), (8 * d).toInt()) })
-            addView(navAyatItem, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins((2 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt()) })
+            listOf(navJadwalItem, navKiblatItem, navAyatItem, navKalItem, navTasbihItem).forEachIndexed { i, item ->
+                val ml = if (i == 0) 8 else 1; val mr = if (i == 4) 8 else 1
+                addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                    setMargins((ml * d).toInt(), (8 * d).toInt(), (mr * d).toInt(), (8 * d).toInt())
+                })
+            }
         }
 
         // Latar: gradien putih -> hijau sangat tipis, tanpa orb/silau — bersih ala Swiss minimal.
@@ -304,14 +333,21 @@ class MainActivity : Activity(), SensorEventListener {
         sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
     }
 
-    /** Pindah halaman 0=Jadwal, 1=Kiblat, 2=Ayat; sensor kompas hanya menyala di halaman Kiblat. */
+    /** Pindah halaman 0=Jadwal, 1=Kiblat, 2=Ayat, 3=Kalender, 4=Tasbih; sensor kompas hanya menyala di halaman Kiblat. */
     private fun showPage(page: Int) {
         showKiblat = page == 1
         jadwalPage.visibility = if (page == 0) View.VISIBLE else View.GONE
         kiblatPage.visibility = if (page == 1) View.VISIBLE else View.GONE
         ayatPage.visibility = if (page == 2) View.VISIBLE else View.GONE
+        kalPage.visibility = if (page == 3) View.VISIBLE else View.GONE
+        tasbihPage.visibility = if (page == 4) View.VISIBLE else View.GONE
+        if (page == 3) renderKalender()
         val active = Color.parseColor("#047857")
-        val items = listOf(Triple(navJadwal, navJadwalIcon, navJadwalItem), Triple(navKiblat, navKiblatIcon, navKiblatItem), Triple(navAyat, navAyatIcon, navAyatItem))
+        val items = listOf(
+            Triple(navJadwal, navJadwalIcon, navJadwalItem), Triple(navKiblat, navKiblatIcon, navKiblatItem),
+            Triple(navAyat, navAyatIcon, navAyatItem), Triple(navKal, navKalIcon, navKalItem),
+            Triple(navTasbih, navTasbihIcon, navTasbihItem)
+        )
         items.forEachIndexed { i, (label, icon, item) ->
             val on = i == page
             label.setTextColor(if (on) active else navIdle)
@@ -360,6 +396,169 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
+    /** Halaman Kalender: tanggal Hijriah hari ini, grid bulan Hijriah, peristiwa penting terdekat. */
+    private fun buildKalenderPage(): LinearLayout {
+        val d = resources.displayMetrics.density
+        kalHijri = tv(26, ink).apply { typeface = tfMedium }
+        kalMasehi = tv(12, sub).apply { setLineSpacing(2f, 1.3f) }
+        val today = cardBox().apply {
+            addView(tv(12, sub).apply { text = "HARI INI"; letterSpacing = 0.28f; typeface = tfMedium })
+            gap(this, 10); addView(kalHijri); gap(this, 8); addView(kalMasehi)
+        }
+        fun arrow(text: String, onClick: () -> Unit) = tv(20, gold).apply {
+            this.text = text; gravity = Gravity.CENTER; typeface = tfMedium
+            background = box(Color.parseColor("#ECFDF5"), 22f)
+            isClickable = true; minimumWidth = (44 * d).toInt(); minimumHeight = (44 * d).toInt()
+            setOnClickListener { onClick() }
+        }
+        kalPrev = arrow("\u2039") { kalMonth--; if (kalMonth == 0) { kalMonth = 12; kalYear-- }; renderKalender() }
+        kalNext = arrow("\u203A") { kalMonth++; if (kalMonth == 13) { kalMonth = 1; kalYear++ }; renderKalender() }
+        val monthTv = tv(15, ink).apply { gravity = Gravity.CENTER; typeface = tfMedium }
+        val monthRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(kalPrev); addView(monthTv, LinearLayout.LayoutParams(0, -2, 1f)); addView(kalNext)
+        }
+        kalGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val card = cardBox().apply {
+            addView(monthRow); gap(this, 12); addView(kalGrid)
+        }
+        kalEvent = tv(13, sub).apply { setLineSpacing(5f, 1.35f) }
+        val eventCard = cardBox().apply {
+            addView(tv(12, sub).apply { text = "PERISTIWA BERIKUTNYA"; letterSpacing = 0.28f; typeface = tfMedium })
+            gap(this, 10); addView(kalEvent)
+        }
+        updateKalToday()
+        kalRender = {
+            monthTv.text = "${Hijri.bulan[kalMonth - 1]} $kalYear H"
+            kalEvent.text = peristiwaBerikutnya(Hijri.hariIni())
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(today); gap(this, 14); addView(card); gap(this, 14); addView(eventCard)
+        }
+    }
+    private var kalRender: () -> Unit = {}
+
+    /** Tanggal hari ini dalam Hijriah + Masehi untuk kartu atas halaman Kalender. */
+    private fun updateKalToday() {
+        val hijri = Hijri.hariIni()
+        kalHijri.text = Hijri.labelLengkap(hijri)
+        kalMasehi.text = SimpleDateFormat("d MMMM yyyy", Locale("id")).format(Date()) +
+            "\n${hijri.hari} ${Hijri.bulan[hijri.bulan - 1]} ${hijri.tahun} H · hisab, bisa beda ±1 hari"
+    }
+    private fun peristiwaBerikutnya(today: Hijri.Tanggal): String {
+        val all = (today.tahun..today.tahun + 1).flatMap { Hijri.peristiwa(it) }
+        val next = all.map { it to Hijri.selisihHari(today, it.first) }.filter { it.second >= 0 }.minByOrNull { it.second }
+            ?: return "—"
+        val (tgl, nama) = next.first
+        val greg = Hijri.keGregorian(tgl)
+        // Tandai tanggal Masehi-nya: peristiwa Hijriah selalu jatuh di tanggal Masehi berbeda tiap tahun.
+        val masehi = SimpleDateFormat("d MMMM yyyy", Locale("id")).format(
+            java.util.GregorianCalendar(greg.tahun, greg.bulan - 1, greg.hari).time)
+        return "$nama · ${tgl.hari} ${Hijri.bulan[tgl.bulan - 1]} ${tgl.tahun} H\n$masehi · ${if (next.second == 0) "hari ini" else "${next.second} hari lagi"}"
+    }
+
+    /** Gambar ulang grid bulan Hijriah yang sedang dipilih; hari ini ditandai pil hijau. */
+    private fun renderKalender() {
+        val d = resources.displayMetrics.density
+        kalRender()
+        val today = Hijri.hariIni()
+        kalGrid.removeAllViews()
+        val headers = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        headers.forEach { h ->
+            head.addView(tv(11, navIdle).apply {
+                text = h; gravity = Gravity.CENTER; typeface = tfMedium
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        kalGrid.addView(head); gap(kalGrid, 6)
+        val len = Hijri.panjangBulan(kalYear, kalMonth)
+        val firstDow = Hijri.hariPekan(Hijri.Tanggal(kalYear, kalMonth, 1)) - 1
+        val cells = ArrayList<Int>(); repeat(firstDow) { cells.add(0) }
+        for (day in 1..len) cells.add(day)
+        while (cells.size % 7 != 0) cells.add(0)
+        cells.chunked(7).forEach { week ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            week.forEach { day ->
+                val isToday = day != 0 && today.tahun == kalYear && today.bulan == kalMonth && today.hari == day
+                val cell = TextView(this).apply {
+                    text = if (day == 0) "" else day.toString()
+                    textSize = 13f; gravity = Gravity.CENTER
+                    typeface = if (isToday) tfBold else tfRegular
+                    setTextColor(if (isToday) Color.WHITE else if (day == 0) Color.TRANSPARENT else ink)
+                    if (isToday) background = box(Color.parseColor("#047857"), 18f)
+                }
+                row.addView(cell, LinearLayout.LayoutParams(0, (34 * d).toInt(), 1f).apply {
+                    setMargins((2 * d).toInt(), (2 * d).toInt(), (2 * d).toInt(), (2 * d).toInt())
+                })
+            }
+            kalGrid.addView(row)
+        }
+    }
+
+    /** Halaman Tasbih: penghitung besar yang bisa diketuk, target 33/99, getar tiap ketukan. */
+    private fun buildTasbihPage(): LinearLayout {
+        val d = resources.displayMetrics.density
+        tasbihCount = tv(72, ink).apply { gravity = Gravity.CENTER; typeface = tfDisplay; text = "0"; includeFontPadding = false }
+        tasbihTarget = tv(13, sub).apply { gravity = Gravity.CENTER; typeface = tfMedium }
+        tasbihDots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        fun pill(text: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
+            this.text = text; textSize = 13f; typeface = tfMedium; gravity = Gravity.CENTER
+            setTextColor(if (selected) Color.WHITE else Color.parseColor("#047857"))
+            background = box(if (selected) Color.parseColor("#047857") else Color.parseColor("#ECFDF5"), 22f)
+            isClickable = true; minimumHeight = (42 * d).toInt()
+            setOnClickListener { onClick() }
+        }
+        val target33 = pill("33", true) { tasbihTargetN = 33; tasbihN = 0; renderTasbih() }
+        val target99 = pill("99", false) { tasbihTargetN = 99; tasbihN = 0; renderTasbih() }
+        val reset = pill("Reset", false) { tasbihN = 0; renderTasbih() }
+        val targets = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(target33, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, (5 * d).toInt(), 0) })
+            addView(target99, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins((5 * d).toInt(), 0, 0, 0) })
+        }
+        val tap = tv(15, Color.WHITE).apply {
+            text = "Ketuk untuk berdzikir"; gravity = Gravity.CENTER; typeface = tfMedium
+            background = GradientDrawable().apply { cornerRadius = 28 * d; setColor(Color.parseColor("#047857")) }
+            isClickable = true; minimumHeight = (64 * d).toInt()
+            setOnClickListener {
+                tasbihN = if (tasbihN >= tasbihTargetN) 1 else tasbihN + 1
+                performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                renderTasbih()
+            }
+        }
+        val card = cardBox().apply {
+            addView(tv(12, sub).apply { text = "TASBIH"; letterSpacing = 0.28f; typeface = tfMedium; gravity = Gravity.CENTER })
+            gap(this, 10); addView(tasbihCount); gap(this, 6); addView(tasbihTarget)
+            gap(this, 14); addView(tasbihDots); gap(this, 16); addView(tap)
+        }
+        renderTasbih()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(card); gap(this, 14); addView(targets); gap(this, 10); addView(reset)
+        }
+    }
+
+    private fun renderTasbih() {
+        tasbihCount.text = tasbihN.toString()
+        tasbihTarget.text = "Target $tasbihTargetN"
+        val d = resources.displayMetrics.density
+        tasbihDots.removeAllViews()
+        val total = if (tasbihTargetN == 33) 33 else 11
+        val filled = if (tasbihTargetN == 33) tasbihN % 34 else (tasbihN % 11)
+        repeat(total) { i ->
+            tasbihDots.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (i < filled) Color.parseColor("#047857") else Color.parseColor("#D1FAE5"))
+                }
+                layoutParams = LinearLayout.LayoutParams((7 * d).toInt(), (7 * d).toInt()).apply {
+                    setMargins((2 * d).toInt(), 0, (2 * d).toInt(), 0)
+                }
+            })
+        }
+    }
+
     // Sensor + tick hanya hidup saat foreground; kalau tidak, baterai terkuras walau layar mati.
     override fun onResume() {
         super.onResume()
@@ -394,6 +593,7 @@ class MainActivity : Activity(), SensorEventListener {
         override fun run() {
             dateTv.text = dateText() // header ikut ganti hari saat app terbuka melewati tengah malam
             updateAyat()
+            updateKalToday()
             // Throttle 60s: fetch gagal (offline) tidak boleh di-retry tiap detik oleh tick.
             if (Prayer.isStale(this@MainActivity) && !fetching && System.currentTimeMillis() - lastFetchAt > 60_000) fetch()
             updateCountdown(); handler.postDelayed(this, 1000)
