@@ -28,10 +28,12 @@ object Updater {
         return false
     }
 
-    /** Cek sekali sehari di thread terpisah; [onNew] dipanggil di thread jaringan dengan (versi, urlApk). */
-    fun maybeCheck(ctx: Context, onNew: (version: String, apk: Uri) -> Unit) {
+    /** Cek sekali sehari di thread terpisah; [onNew] dipanggil di thread jaringan dengan (versi, urlApk). force=true untuk tombol "Cek sekarang" di Pengaturan. */
+    fun maybeCheck(ctx: Context, force: Boolean = false, onNew: (version: String, apk: Uri) -> Unit) {
         val prefs = ctx.getSharedPreferences("rakhirat", 0)
-        if (System.currentTimeMillis() - prefs.getLong("updateCheckAt", 0L) < DAY) return
+        // "Cek sekarang" manual tetap jalan walau cek otomatis dimatikan.
+        if (!force && !prefs.getBoolean("autoUpdate", true)) return
+        if (!force && System.currentTimeMillis() - prefs.getLong("updateCheckAt", 0L) < DAY) return
         prefs.edit().putLong("updateCheckAt", System.currentTimeMillis()).apply() // catat di awal: offline pun tak retry tiap buka
         Thread {
             var conn: HttpURLConnection? = null

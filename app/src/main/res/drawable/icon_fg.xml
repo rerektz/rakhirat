@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item
-        android:width="60dp"
-        android:height="49dp"
+        android:width="82dp"
+        android:height="67dp"
         android:gravity="center"
         android:drawable="@drawable/logo_r" />
 </layer-list>

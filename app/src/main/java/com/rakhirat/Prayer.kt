@@ -153,6 +153,7 @@ object Prayer {
 
     /** Pasang alarm ayat harian pada jam acak; forceTomorrow=true dipakai setelah notif terkirim agar tak dobel di hari yang sama. */
     fun scheduleAyat(ctx: Context, forceTomorrow: Boolean) {
+        if (!prefs(ctx).getBoolean("ayatNotif", true)) return // dimatikan user di Pengaturan
         val am = ctx.getSystemService(AlarmManager::class.java)
         val now = System.currentTimeMillis()
         val mins = 300 + kotlin.random.Random.nextInt(0, 16 * 60)
@@ -169,6 +170,14 @@ object Prayer {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, c.timeInMillis, api)
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, c.timeInMillis, api)
         } catch (_: SecurityException) { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, c.timeInMillis, api) }
+    }
+
+    /** Batalkan alarm ayat yang sudah terpasang (toggle ayat harian dimatikan di Pengaturan). */
+    fun cancelAyat(ctx: Context) {
+        val pi = PendingIntent.getBroadcast(ctx, 20, Intent(ctx, AyatReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE)
+        ctx.getSystemService(AlarmManager::class.java).cancel(pi)
+        pi.cancel()
     }
 
     fun ensureChannel(ctx: Context) {

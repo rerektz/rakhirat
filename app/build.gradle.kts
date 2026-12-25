@@ -9,8 +9,8 @@ android {
         applicationId = "com.rakhirat"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.5.1"
+        versionCode = 9
+        versionName = "1.5.2"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

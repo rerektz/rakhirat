@@ -29,7 +29,9 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,7 +74,9 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var ayatPage: LinearLayout
     private lateinit var navAyat: TextView; private lateinit var navAyatIcon: ImageView; private lateinit var navAyatItem: LinearLayout
     private var ayatIdx = Ayat.indeksHariIni()
-    private lateinit var kalPage: LinearLayout; private lateinit var tasbihPage: LinearLayout
+    private lateinit var kalPage: LinearLayout; private lateinit var tasbihPage: LinearLayout; private lateinit var settingsPage: LinearLayout
+    private lateinit var setLocStatus: TextView; private lateinit var setNotifStatus: TextView
+    private lateinit var setExactStatus: TextView; private lateinit var setInstallStatus: TextView
     private lateinit var navKal: TextView; private lateinit var navKalIcon: ImageView; private lateinit var navKalItem: LinearLayout
     private lateinit var navTasbih: TextView; private lateinit var navTasbihIcon: ImageView; private lateinit var navTasbihItem: LinearLayout
     private lateinit var kalHijri: TextView; private lateinit var kalMasehi: TextView; private lateinit var kalEvent: TextView
@@ -271,6 +275,10 @@ class MainActivity : Activity(), SensorEventListener {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             addView(buildTasbihPage())
         }
+        settingsPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            addView(buildSettingsPage())
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -284,15 +292,27 @@ class MainActivity : Activity(), SensorEventListener {
                 })
                 addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams((10 * d).toInt(), 1) })
                 // Logo sudah huruf R: wordmark cukup "Akhirat" — dibaca utuh jadi RAkhirat tanpa dobel R.
-                addView(tv(24, ink, true).apply { text = getString(R.string.app_name) })
+                addView(tv(24, ink, true).apply { text = getString(R.string.wordmark) })
                 dateTv = tv(11, sub).apply {
                     text = dateText(); letterSpacing = 0.02f; gravity = Gravity.END; setLineSpacing(2f, 1f)
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 }
                 addView(dateTv)
+                // Gear Pengaturan di header (bukan tab ke-6: nav bawah tetap 5). Area sentuh 48dp.
+                addView(LinearLayout(this@MainActivity).apply {
+                    gravity = Gravity.CENTER
+                    minimumWidth = (48 * d).toInt(); minimumHeight = (48 * d).toInt()
+                    isClickable = true; contentDescription = getString(R.string.cd_settings)
+                    setOnClickListener { showPage(5) }
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageResource(android.R.drawable.ic_menu_preferences)
+                        setColorFilter(sub); contentDescription = null
+                        layoutParams = LinearLayout.LayoutParams((22 * d).toInt(), (22 * d).toInt())
+                    })
+                })
             })
             gap(this, 18)
-            addView(FrameLayout(this@MainActivity).apply { addView(jadwalPage); addView(kiblatPage); addView(ayatPage); addView(kalPage); addView(tasbihPage) })
+            addView(FrameLayout(this@MainActivity).apply { addView(jadwalPage); addView(kiblatPage); addView(ayatPage); addView(kalPage); addView(tasbihPage); addView(settingsPage) })
             gap(this, 20)
         }
         // Menu bawah: ikon + label, Jadwal | Kiblat | Ayat | Kalender | Tasbih, satu pil lembut menandai tab aktif.
@@ -384,9 +404,9 @@ class MainActivity : Activity(), SensorEventListener {
         checkForUpdate()
     }
 
-    /** Cek rilis GitHub sekali sehari; dialog hanya bila ada versi lebih baru yang belum dilewati user. */
-    private fun checkForUpdate() {
-        Updater.maybeCheck(applicationContext) { version, apk ->
+    /** Cek rilis GitHub sekali sehari (atau paksa dari Pengaturan); dialog hanya bila ada versi lebih baru yang belum dilewati user. */
+    private fun checkForUpdate(force: Boolean = false) {
+        Updater.maybeCheck(applicationContext, force) { version, apk ->
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 android.app.AlertDialog.Builder(this).apply {
@@ -431,7 +451,7 @@ class MainActivity : Activity(), SensorEventListener {
         sm.registerListener(this, m, SensorManager.SENSOR_DELAY_UI)
     }
 
-    /** Pindah halaman 0=Jadwal, 1=Kiblat, 2=Ayat, 3=Kalender, 4=Tasbih; sensor kompas hanya menyala di halaman Kiblat. */
+    /** Pindah halaman 0=Jadwal, 1=Kiblat, 2=Ayat, 3=Kalender, 4=Tasbih, 5=Pengaturan (dari gear header); sensor kompas hanya menyala di halaman Kiblat. */
     private fun showPage(page: Int) {
         currentPage = page
         showKiblat = page == 1
@@ -440,8 +460,10 @@ class MainActivity : Activity(), SensorEventListener {
         ayatPage.visibility = if (page == 2) View.VISIBLE else View.GONE
         kalPage.visibility = if (page == 3) View.VISIBLE else View.GONE
         tasbihPage.visibility = if (page == 4) View.VISIBLE else View.GONE
+        settingsPage.visibility = if (page == 5) View.VISIBLE else View.GONE
         scrollView.scrollTo(0, 0) // tiap tab mulai dari atas, bukan posisi scroll tab sebelumnya
         if (page == 3) renderKalender()
+        if (page == 5) renderSettings() // status izin selalu segar tiap halaman dibuka
         val active = gold
         val items = listOf(
             Triple(navJadwal, navJadwalIcon, navJadwalItem), Triple(navKiblat, navKiblatIcon, navKiblatItem),
@@ -457,6 +479,135 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val sm = getSystemService(SensorManager::class.java)
         if (showKiblat && resumed) registerSensors() else sm.unregisterListener(this)
+    }
+
+    /** Halaman Pengaturan (gear di header): status izin + toggle yang benar-benar mengubah perilaku app. */
+    private fun buildSettingsPage(): LinearLayout {
+        val d = resources.displayMetrics.density
+        val prefs = getSharedPreferences("rakhirat", 0)
+        fun section(label: String) = tv(12, sub).apply { text = label; letterSpacing = 0.28f; typeface = tfMedium }
+        fun rowTitle(t: String) = tv(15, ink).apply { text = t; typeface = tfMedium }
+        fun rowDesc() = tv(12, sub).apply { setLineSpacing(2f, 1.3f) }
+        fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
+            this.text = text; textSize = 13f; typeface = tfMedium; setAllCaps(false)
+            gravity = Gravity.CENTER; setTextColor(gold); background = box(tintColor, 22f)
+            isClickable = true; minimumHeight = (42 * d).toInt(); minimumWidth = (110 * d).toInt()
+            setPadding((14 * d).toInt(), 0, (14 * d).toInt(), 0)
+            setOnClickListener { onClick() }
+        }
+        fun texts(title: TextView, desc: TextView) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            addView(title); addView(desc)
+        }
+        fun switchRow(titleText: String, descText: String, checked: Boolean, onChange: (Boolean) -> Unit) =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(texts(rowTitle(titleText), rowDesc().apply { text = descText }))
+                addView(Switch(this@MainActivity).apply {
+                    isChecked = checked
+                    setOnCheckedChangeListener { _, b -> onChange(b) }
+                })
+            }
+        fun appSettings() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.parse("package:$packageName")))
+
+        // Lokasi: level izin + sumber koordinat sekarang, refresh GPS, jalan pintas ke setting app.
+        setLocStatus = rowDesc()
+        val locCard = cardBox().apply {
+            addView(section(getString(R.string.set_location))); gap(this, 12)
+            addView(texts(rowTitle(getString(R.string.set_loc_row)), setLocStatus)); gap(this, 14)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(pill(getString(R.string.btn_refresh)) { locate(force = true) },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, (5 * d).toInt(), 0) })
+                addView(pill(getString(R.string.set_open)) { appSettings() },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins((5 * d).toInt(), 0, 0, 0) })
+            })
+        }
+        // Pengingat: izin notif, alarm exact, toggle ayat harian.
+        setNotifStatus = rowDesc(); setExactStatus = rowDesc()
+        val remindCard = cardBox().apply {
+            addView(section(getString(R.string.set_reminders))); gap(this, 12)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(texts(rowTitle(getString(R.string.set_notif_title)), setNotifStatus))
+                addView(pill(getString(R.string.set_open)) {
+                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                })
+            })
+            gap(this, 16)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(texts(rowTitle(getString(R.string.set_exact_title)), setExactStatus))
+                addView(pill(getString(R.string.set_open)) {
+                    if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+                })
+            })
+            gap(this, 16)
+            addView(switchRow(getString(R.string.set_ayat_title), getString(R.string.set_ayat_desc),
+                prefs.getBoolean("ayatNotif", true)) { on ->
+                prefs.edit().putBoolean("ayatNotif", on).apply()
+                if (on) Prayer.scheduleAyat(applicationContext, false) else Prayer.cancelAyat(applicationContext)
+            })
+        }
+        // Pembaruan: toggle cek otomatis, cek sekarang, izin install.
+        setInstallStatus = rowDesc()
+        val updateCard = cardBox().apply {
+            addView(section(getString(R.string.set_update))); gap(this, 12)
+            addView(switchRow(getString(R.string.set_autoupdate_title), getString(R.string.set_autoupdate_desc),
+                prefs.getBoolean("autoUpdate", true)) { on ->
+                prefs.edit().putBoolean("autoUpdate", on).apply()
+            })
+            gap(this, 16)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(texts(rowTitle(getString(R.string.set_install_title)), setInstallStatus))
+                addView(pill(getString(R.string.set_open)) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:$packageName")))
+                })
+            })
+            gap(this, 14)
+            addView(pill(getString(R.string.set_check_now)) {
+                Toast.makeText(this@MainActivity, getString(R.string.update_checking), Toast.LENGTH_SHORT).show()
+                checkForUpdate(force = true)
+            }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2) })
+        }
+        // Tentang: versi terpasang + tautan rilis.
+        val aboutCard = cardBox().apply {
+            addView(section(getString(R.string.set_about))); gap(this, 12)
+            val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }
+            addView(rowTitle(getString(R.string.set_version, ver ?: "")).apply { gravity = Gravity.CENTER }); gap(this, 14)
+            addView(pill(getString(R.string.set_github)) {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/rerektz/rakhirat/releases/latest")))
+            }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2) })
+        }
+        renderSettings()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(tv(24, ink, true).apply { text = getString(R.string.set_title) })
+            gap(this, 16); addView(locCard); gap(this, 14); addView(remindCard); gap(this, 14); addView(updateCard); gap(this, 14); addView(aboutCard)
+        }
+    }
+
+    /** Segarkan teks status izin di halaman Pengaturan; dipanggil tiap halaman dibuka dan tiap resume. */
+    private fun renderSettings() {
+        if (!::setLocStatus.isInitialized) return
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        setLocStatus.text = getString(when { fine -> R.string.set_loc_precise; coarse -> R.string.set_loc_approx; else -> R.string.set_loc_none }) +
+            if (locSourceRes != 0) " · " + getString(locSourceRes) else ""
+        fun setStatus(tv: TextView, off: Boolean) {
+            tv.text = getString(if (off) R.string.set_inactive else R.string.set_active)
+            tv.setTextColor(if (off) gold else sub)
+        }
+        setStatus(setNotifStatus, Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        setStatus(setExactStatus, Build.VERSION.SDK_INT >= 31 &&
+            !getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
+        setStatus(setInstallStatus, !packageManager.canRequestPackageInstalls())
     }
 
     /** Isi halaman Ayat: satu ayat besar + tombol Sebelumnya/Berikutnya + penghitung. */
@@ -679,6 +830,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         // Status hanya di-refresh kalau sudah pernah ada fetch/jadwal; saat cold start biarkan teks "Memuat jadwal…".
         if (fetchAttempted || timesCache.isNotEmpty()) updateStatus(lastFetchOk)
+        if (currentPage == 5) renderSettings() // kembali dari setting sistem: status izin bisa berubah
     }
 
     override fun onPause() {
@@ -733,6 +885,7 @@ class MainActivity : Activity(), SensorEventListener {
         qiblaInfo.text = getString(R.string.qibla_info, String.format(Locale.US, "%.1f", qibla), getString(sourceRes),
             String.format(Locale.US, "%.4f", lat), String.format(Locale.US, "%.4f", lon))
         compass.qiblaDeg = qibla.toFloat()
+        if (currentPage == 5) renderSettings() // sumber lokasi di halaman Pengaturan ikut berubah setelah GPS fix
         // Status jadwal ikut menyebut sumber lokasi supaya fallback Jakarta terlihat, bukan diam-diam.
         if (fetchAttempted) updateStatus(lastFetchOk)
     }
