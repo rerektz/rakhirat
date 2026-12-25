@@ -8,13 +8,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Auto-update ala Mihon untuk APK sideload: tanya GitHub Releases (sekali sehari), dan bila ada versi
+ * Auto-update ala Mihon untuk APK sideload: tanya GitHub Releases secara berkala, dan bila ada versi
  * lebih baru, unduh APK-nya lewat DownloadManager — notifikasi progress + tap-untuk-install digambar sistem.
  * shortcut: hanya cek saat app dibuka; tidak ada polling background.
  */
 object Updater {
     private const val API = "https://api.github.com/repos/rerektz/rakhirat/releases/latest"
-    private const val DAY = 24 * 3600 * 1000L
+    private const val INTERVAL = 6 * 3600 * 1000L // 6 jam: rilis baru ketahuan di hari yang sama, tetap hemat kuota API
+    // shortcut: throttle berbasis cap waktu sukses terakhir, bukan WorkManager/polling background.
 
     /** "1.5.1" > "1.5.0"; "v1.5.1" == "1.5.1". Non-numerik diabaikan. */
     fun newer(candidate: String, current: String): Boolean {
@@ -33,8 +34,7 @@ object Updater {
         val prefs = ctx.getSharedPreferences("rakhirat", 0)
         // "Cek sekarang" manual tetap jalan walau cek otomatis dimatikan.
         if (!force && !prefs.getBoolean("autoUpdate", true)) return
-        if (!force && System.currentTimeMillis() - prefs.getLong("updateCheckAt", 0L) < DAY) return
-        prefs.edit().putLong("updateCheckAt", System.currentTimeMillis()).apply() // catat di awal: offline pun tak retry tiap buka
+        if (!force && System.currentTimeMillis() - prefs.getLong("updateCheckAt", 0L) < INTERVAL) return
         Thread {
             var conn: HttpURLConnection? = null
             try {
@@ -46,6 +46,8 @@ object Updater {
                 }
                 if (conn.responseCode != 200) return@Thread
                 val rel = JSONObject(conn.inputStream.bufferedReader().readText())
+                // Cap waktu hanya setelah cek benar-benar berhasil: gagal/offline dicoba lagi pada buka berikutnya.
+                prefs.edit().putLong("updateCheckAt", System.currentTimeMillis()).apply()
                 val tag = rel.optString("tag_name").removePrefix("v")
                 if (tag.isBlank() || !newer(tag, current)) return@Thread
                 if (prefs.getString("updateSkipped", "") == tag) return@Thread

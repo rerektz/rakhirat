@@ -85,7 +85,7 @@
     <string name="set_open">Buka pengaturan</string>
     <string name="set_update">PEMBARUAN</string>
     <string name="set_autoupdate_title">Cek pembaruan otomatis</string>
-    <string name="set_autoupdate_desc">Sekali sehari dari GitHub Releases</string>
+    <string name="set_autoupdate_desc">Rutin dari GitHub Releases</string>
     <string name="set_check_now">Cek sekarang</string>
     <string name="set_install_title">Izin install pembaruan</string>
     <string name="update_checking">Mengecek pembaruan…</string>
