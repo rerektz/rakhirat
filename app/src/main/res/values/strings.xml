@@ -11,7 +11,7 @@
     <string name="qibla_label">ARAH KIBLAT</string>
     <string name="qibla_hint_default">Tahan HP datar, putar badanmu…</string>
     <string name="qibla_info">Kiblat %1$s° dari utara · %2$s\nLat %3$s, Lon %4$s</string>
-    <string name="source_gps">lokasi GPS</string>
+    <string name="source_gps">lokasi perangkat</string>
     <string name="source_saved">lokasi tersimpan</string>
     <string name="source_fallback">Jakarta (fallback)</string>
     <string name="btn_refresh">Perbarui lokasi</string>
@@ -35,7 +35,7 @@
     <string name="tasbih_target">Target %1$d</string>
     <string name="tasbih_reset">Reset</string>
     <string name="tasbih_tap">Ketuk untuk berdzikir</string>
-    <string name="date_header">%1$s\nKemenag RI</string>
+    <string name="date_header">%1$s\n%2$s</string>
     <string name="status_failed">Gagal memuat (perlu internet) — ketuk untuk coba lagi.</string>
     <string name="status_notif_off">Jadwal tampil, tapi notifikasi azan belum diizinkan — ketuk untuk atur.</string>
     <string name="status_exact_off">Azan mungkin molor — ketuk untuk aktifkan izin alarm exact.</string>
@@ -62,8 +62,11 @@
     <string name="notif_body">Saatnya menunaikan sholat.</string>
     <string name="notif_title_time">%1$s · %2$s</string>
     <string name="notif_next">Berikutnya %1$s %2$s</string>
-    <string name="notif_fallback_title">Waktu %1$s</string>
-    <string name="notif_fallback_text">Saatnya sholat %1$s. %2$s</string>
+    <string name="update_title">Versi %1$s tersedia</string>
+    <string name="update_msg">Unduh dan pasang versi terbaru Akhirat?</string>
+    <string name="update_download">Unduh</string>
+    <string name="update_later">Nanti</string>
+    <string name="update_dl_title">Akhirat %1$s</string>
     <string name="notif_channel_azan">Pengingat Azan</string>
     <string name="notif_channel_azan_desc">Diberitahukan saat waktu sholat tiba</string>
     <string name="notif_channel_ayat">Ayat Harian</string>

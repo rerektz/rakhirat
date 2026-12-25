@@ -19,26 +19,17 @@ class AzanReceiver : BroadcastReceiver() {
         val nextText = next?.let {
             ctx.getString(R.string.notif_next, Prayer.label(it.first), Prayer.normalize(times[it.first] ?: ""))
         } ?: ""
-        // Layout custom: logo + judul + isi saja. Baris nama app bawaan sistem tidak ikut (heads-up & isi penuh diganti total).
-        // Komposisi: judul = nama + jam sholat; isi hanya di versi besar; baris berikutnya selalu terlihat.
+        // Template bawaan sistem (BigTextStyle): bersih dan ikut mode terang/gelap HP. Custom view lama terlihat murahan
+        // karena logo dobel + kotak flat menabrak shell notif sistem, jadi sengaja dihapus.
         val prayerTime = times[name]?.let { Prayer.normalize(it) } ?: ""
         val title = if (prayerTime.isNotEmpty()) ctx.getString(R.string.notif_title_time, label, prayerTime) else label
-        fun rv(big: Boolean) = android.widget.RemoteViews(ctx.packageName, R.layout.notif_azan).apply {
-            setTextViewText(R.id.tv_title, title)
-            setTextViewText(R.id.tv_text, ctx.getString(R.string.notif_body))
-            setViewVisibility(R.id.tv_text, if (big) android.view.View.VISIBLE else android.view.View.GONE)
-            setTextViewText(R.id.tv_next, nextText)
-            setViewVisibility(R.id.tv_next, if (nextText.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE)
-        }
+        val body = if (nextText.isNotEmpty()) "${ctx.getString(R.string.notif_body)} $nextText" else ctx.getString(R.string.notif_body)
         val n = Notification.Builder(ctx, "azan")
             .setSmallIcon(R.drawable.ic_notif)
             .setColor(android.graphics.Color.parseColor("#047857"))
-            .setContentTitle(ctx.getString(R.string.notif_fallback_title, label)) // fallback bila custom view tak dipakai sistem
-            .setContentText(ctx.getString(R.string.notif_fallback_text, label, nextText))
-            .setCustomContentView(rv(false))
-            .setCustomBigContentView(rv(true))
-            .setCustomHeadsUpContentView(rv(false))
-            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body).setSummaryText(nextText.ifEmpty { null }))
             .setShowWhen(true).setWhen(System.currentTimeMillis())
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -61,20 +52,13 @@ class AyatReceiver : BroadcastReceiver() {
         val open = PendingIntent.getActivity(ctx, 98,
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        fun rv(big: Boolean) = android.widget.RemoteViews(ctx.packageName, R.layout.notif_azan).apply {
-            setTextViewText(R.id.tv_title, a.sumber)
-            setTextViewText(R.id.tv_text, a.arti)
-            setViewVisibility(R.id.tv_text, if (big) android.view.View.VISIBLE else android.view.View.GONE)
-            setTextViewText(R.id.tv_next, "\u201C${a.arab}\u201D")
-        }
+        val bigText = "\u201C${a.arab}\u201D\n\n${a.arti}"
         val n = Notification.Builder(ctx, "ayat")
             .setSmallIcon(R.drawable.ic_notif)
             .setColor(android.graphics.Color.parseColor("#047857"))
             .setContentTitle(a.sumber)
             .setContentText(a.arti)
-            .setCustomContentView(rv(false))
-            .setCustomBigContentView(rv(true))
-            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setStyle(Notification.BigTextStyle().bigText(bigText))
             .setShowWhen(true).setWhen(System.currentTimeMillis())
             .setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PUBLIC)

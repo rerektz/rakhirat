@@ -80,7 +80,7 @@ object Prayer {
     /** Ambil jadwal segar dari Aladhan (method 20 = Kemenag RI), simpan + jadwalkan. Callback di thread pemanggil network.
      *  Single-flight di level Prayer: fetch dari AzanReceiver dan MainActivity tidak boleh balapan menimpa prefs yang sama;
      *  pemanggil yang datang saat fetch berjalan ikut menunggu hasil yang sama, bukan langsung diberi false. */
-    fun fetchFresh(ctx: Context, lat: Double, lon: Double, done: (Boolean) -> Unit) {
+    fun fetchFresh(ctx: Context, lat: Double, lon: Double, saveLocation: Boolean = true, done: (Boolean) -> Unit) {
         // Tambah waiter + klaim slot fetch harus atomik: kalau tidak, callback bisa dipanggil dua kali
         // (thread A selesai, thread B mulai fetch baru, lalu B ikut di-drain A) atau tak pernah dipanggil.
         val start = synchronized(waiters) {
@@ -105,7 +105,13 @@ object Prayer {
                     // Validasi isi, bukan cuma jumlah: "abc"/"25:99" dari server tak boleh tersimpan sebagai jadwal.
                     // Tanggal disimpan dari API, bukan jam HP: jadwal berlaku untuk hari di lokasi itu.
                     val date = data.optJSONObject("date")?.optJSONObject("gregorian")?.optString("date")?.let { apiDate(it) } ?: today()
-                    if (times.size == names.size && times.values.all { at(it) >= 0 }) { save(ctx, times, date); saveLoc(ctx, lat, lon); ok = true }
+                    if (times.size == names.size && times.values.all { at(it) >= 0 }) {
+                        save(ctx, times, date)
+                        // Koordinat fallback Jakarta tidak boleh disimpan sebagai lokasi asli: sekali tercemar,
+                        // semua cold start berikutnya mengira user memang di Jakarta dan GPS tak pernah dicoba serius.
+                        if (saveLocation) saveLoc(ctx, lat, lon)
+                        ok = true
+                    }
                 }
             } catch (_: Exception) { /* offline: pakai cache lama */ } finally { conn?.disconnect() }
             try { scheduleAll(ctx) } catch (_: Exception) { /* alarm exact bisa ditolak OS; jadwal lama tetap ada */ }

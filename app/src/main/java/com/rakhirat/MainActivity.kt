@@ -37,23 +37,35 @@ import kotlin.math.*
 
 class MainActivity : Activity(), SensorEventListener {
     // Gaya A Bersih Hijau (pilihan user): putih + zamrud #047857, Manrope semua — tanpa serif, tanpa emas.
-    private val ink = Color.parseColor("#111827"); private val sub = Color.parseColor("#6B7280")
-    private val gold = Color.parseColor("#047857")
+    // Mode gelap memakai padanan zamrud yang sama (permukaan #16211B, aksen terang #34D399) — bukan tema terpisah.
+    private val dark by lazy {
+        (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+    private val ink by lazy { Color.parseColor(if (dark) "#F3F4F6" else "#111827") }
+    private val sub by lazy { Color.parseColor(if (dark) "#9CA3AF" else "#6B7280") }
+    private val gold by lazy { Color.parseColor(if (dark) "#34D399" else "#047857") }
+    private val cardColor by lazy { Color.parseColor(if (dark) "#16211B" else "#FFFFFF") }
+    private val borderColor by lazy { Color.parseColor(if (dark) "#26392E" else "#EEF2F0") }
+    private val tintColor by lazy { Color.parseColor(if (dark) "#0C3325" else "#ECFDF5") }
+    private val dotEmpty by lazy { Color.parseColor(if (dark) "#1E4633" else "#D1FAE5") }
+    private val bgTop by lazy { Color.parseColor(if (dark) "#0B120E" else "#FFFFFF") }
+    private val bgBottom by lazy { Color.parseColor(if (dark) "#08100C" else "#F7FAF9") }
     private val heroGold = Color.parseColor("#6EE7B7"); private val heroInk = Color.parseColor("#FFFFFF")
 
     private lateinit var list: LinearLayout
     private lateinit var heroName: TextView; private lateinit var heroTime: TextView
-    private lateinit var heroCount: TextView; private lateinit var status: TextView
+    private lateinit var heroCount: TextView; private lateinit var status: TextView; private lateinit var heroBar: ThinBar
     private lateinit var compass: CompassView; private lateinit var qiblaInfo: TextView; private lateinit var qiblaHint: TextView
     private lateinit var jadwalPage: LinearLayout; private lateinit var kiblatPage: LinearLayout
     private lateinit var navJadwal: TextView; private lateinit var navKiblat: TextView
     private lateinit var navJadwalIcon: ImageView; private lateinit var navKiblatIcon: ImageView
-    private val navIdle = Color.parseColor("#6B7280") // 4.83:1 di putih; #9CA3AF cuma 2.54:1 (gagal AA)
+    private val navIdle by lazy { Color.parseColor(if (dark) "#9CA3AF" else "#6B7280") } // >=4.5:1 di permukaan masing-masing mode
     private val tfDisplay by lazy { resources.getFont(R.font.manrope_light) } // angka hero & jam baris: ringan, lapang
     private lateinit var navJadwalItem: LinearLayout
     private lateinit var navKiblatItem: LinearLayout
     private fun navPillBg() = GradientDrawable().apply {
-        cornerRadius = 18 * resources.displayMetrics.density; setColor(Color.parseColor("#ECFDF5"))
+        cornerRadius = 18 * resources.displayMetrics.density; setColor(tintColor)
     }
     private lateinit var ayatArab: TextView; private lateinit var ayatArti: TextView; private lateinit var ayatSumber: TextView
     private var ayatKey = ""
@@ -74,6 +86,8 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var scrollView: ScrollView; private lateinit var navBar: LinearLayout
     private lateinit var dateTv: TextView
     private var lat = -6.2088; private var lon = 106.8456 // fallback Jakarta
+    private var locFromGps = false // hanya koordinat dari GPS/last-known yang boleh disimpan permanen
+    private var locSourceRes = 0 // label sumber lokasi untuk status di halaman Jadwal
     private var qibla = Prayer.qiblaBearing(lat, lon)
     private var declination = 0f
     private val handler = Handler(Looper.getMainLooper())
@@ -106,7 +120,7 @@ class MainActivity : Activity(), SensorEventListener {
         val d = resources.displayMetrics.density
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = box(Color.WHITE, 24f).apply { setStroke((1 * d).toInt(), Color.parseColor("#EEF2F0")) }
+            background = box(cardColor, 28f).apply { setStroke((1 * d).toInt(), borderColor) }
             elevation = 1 * d
             setPadding((20 * d).toInt(), (22 * d).toInt(), (20 * d).toInt(), (22 * d).toInt())
         }
@@ -189,12 +203,18 @@ class MainActivity : Activity(), SensorEventListener {
                 setBackgroundColor(Color.argb(50, 255, 255, 255))
             })
             gap(this, 12)
+            // Garis progres tipis menuju sholat berikutnya — sekilas terlihat, tanpa angka tambahan.
+            heroBar = ThinBar(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, (4 * d).toInt())
+            }
+            addView(heroBar)
+            gap(this, 10)
             addView(heroCount.apply { gravity = Gravity.START })
             gap(this, 4)
             addView(status.apply { gravity = Gravity.START })
         }
 
-        list.background = box(Color.WHITE, 24f).apply { setStroke((1 * d).toInt(), Color.parseColor("#EEF2F0")) }
+        list.background = box(cardColor, 28f).apply { setStroke((1 * d).toInt(), borderColor) }
         list.elevation = 1 * d
         list.setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
 
@@ -301,10 +321,15 @@ class MainActivity : Activity(), SensorEventListener {
         navAyatItem = navItem(navAyatIcon, navAyat) { showPage(2) }
         navKalItem = navItem(navKalIcon, navKal) { showPage(3) }
         navTasbihItem = navItem(navTasbihIcon, navTasbih) { showPage(4) }
+        // Nav bar melayang ala Material You: kartu terpisah dengan radius penuh dari tepi + bayangan lembut,
+        // menggantikan bar datar nempel tepi layar.
         navBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = box(Color.WHITE, 0f)
-            layoutParams = LinearLayout.LayoutParams(-1, (68 * d).toInt())
+            background = box(cardColor, 28f)
+            elevation = 8 * d
+            layoutParams = LinearLayout.LayoutParams(-1, (68 * d).toInt()).apply {
+                setMargins((16 * d).toInt(), (8 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
+            }
             listOf(navJadwalItem, navKiblatItem, navAyatItem, navKalItem, navTasbihItem).forEachIndexed { i, item ->
                 val ml = if (i == 0) 8 else 1; val mr = if (i == 4) 8 else 1
                 addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
@@ -312,8 +337,6 @@ class MainActivity : Activity(), SensorEventListener {
                 })
             }
         }
-        // Nav bar digambar sampai tepi bawah layar (background putih + divider), ikon/label di atas gesture bar.
-        navBar.clipToPadding = false
         scrollView = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f); addView(root)
             isFillViewport = true
@@ -324,15 +347,12 @@ class MainActivity : Activity(), SensorEventListener {
             addView(View(this@MainActivity).apply {
                 layoutParams = FrameLayout.LayoutParams(-1, -1)
                 background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.WHITE, Color.parseColor("#F7FAF9")))
+                    intArrayOf(bgTop, bgBottom))
             })
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = FrameLayout.LayoutParams(-1, -1)
                 addView(scrollView)
-                addView(View(this@MainActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt()); setBackgroundColor(Color.parseColor("#EEF2F0"))
-                })
                 addView(navBar)
             })
         })
@@ -343,14 +363,17 @@ class MainActivity : Activity(), SensorEventListener {
             if (Build.VERSION.SDK_INT >= 35) {
                 val b = insets.getInsets(WindowInsets.Type.systemBars())
                 scrollView.setPadding(0, b.top, 0, 0)
-                navBar.setPadding(0, 0, 0, b.bottom)
-                val lp = navBar.layoutParams
-                lp.height = (68 * d).toInt() + b.bottom
-                navBar.layoutParams = lp
+                // Nav melayang: jarak bawahnya tumbuh sebesar gesture/nav bar, isinya tidak pernah tertutup sistem.
+                val lp = navBar.layoutParams as android.view.ViewGroup.MarginLayoutParams
+                val want = (12 * d).toInt() + b.bottom
+                if (lp.bottomMargin != want) { lp.bottomMargin = want; navBar.layoutParams = lp }
             }
             insets
         }
         content.requestApplyInsets()
+        // Ikon status bar: theme selalu memasang LIGHT_STATUS_BAR; di mode gelap ia harus padam agar ikon terang terlihat.
+        if (dark) window.decorView.systemUiVisibility =
+            window.decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
 
         // Halaman awal = halaman tersimpan (default Jadwal): pil + warna tab aktif harus sama sejak cold start.
         showPage(currentPage)
@@ -358,6 +381,29 @@ class MainActivity : Activity(), SensorEventListener {
         timesCache = Prayer.load(this); if (timesCache.isNotEmpty()) render(timesCache)
         locate()
         lastExactOk = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        checkForUpdate()
+    }
+
+    /** Cek rilis GitHub sekali sehari; dialog hanya bila ada versi lebih baru yang belum dilewati user. */
+    private fun checkForUpdate() {
+        Updater.maybeCheck(applicationContext) { version, apk ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                android.app.AlertDialog.Builder(this).apply {
+                    setTitle(getString(R.string.update_title, version))
+                    setMessage(getString(R.string.update_msg))
+                    setPositiveButton(R.string.update_download) { _, _ ->
+                        // Tap notif DownloadManager membuka installer; di sini cukup izin install yang dicek/diminta.
+                        if (!packageManager.canRequestPackageInstalls()) {
+                            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                android.net.Uri.parse("package:$packageName")))
+                        } else Updater.download(applicationContext, apk, version)
+                    }
+                    setNegativeButton(R.string.update_later) { _, _ -> Updater.skip(applicationContext, version) }
+                    setOnCancelListener { Updater.skip(applicationContext, version) }
+                }.show()
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -396,7 +442,7 @@ class MainActivity : Activity(), SensorEventListener {
         tasbihPage.visibility = if (page == 4) View.VISIBLE else View.GONE
         scrollView.scrollTo(0, 0) // tiap tab mulai dari atas, bukan posisi scroll tab sebelumnya
         if (page == 3) renderKalender()
-        val active = Color.parseColor("#047857")
+        val active = gold
         val items = listOf(
             Triple(navJadwal, navJadwalIcon, navJadwalItem), Triple(navKiblat, navKiblatIcon, navKiblatItem),
             Triple(navAyat, navAyatIcon, navAyatItem), Triple(navKal, navKalIcon, navKalItem),
@@ -431,8 +477,8 @@ class MainActivity : Activity(), SensorEventListener {
         }
         fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
             this.text = text; textSize = 13f; typeface = tfMedium; setAllCaps(false)
-            gravity = Gravity.CENTER; setTextColor(Color.parseColor("#047857"))
-            background = GradientDrawable().apply { cornerRadius = 24 * d; setColor(Color.parseColor("#ECFDF5")) }
+            gravity = Gravity.CENTER; setTextColor(gold)
+            background = GradientDrawable().apply { cornerRadius = 24 * d; setColor(tintColor) }
             isClickable = true; minimumHeight = (46 * d).toInt()
             setOnClickListener { onClick() }
         }
@@ -461,7 +507,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         fun arrow(text: String, onClick: () -> Unit) = tv(20, gold).apply {
             this.text = text; gravity = Gravity.CENTER; typeface = tfMedium
-            background = box(Color.parseColor("#ECFDF5"), 22f)
+            background = box(tintColor, 22f)
             isClickable = true; minimumWidth = (44 * d).toInt(); minimumHeight = (44 * d).toInt()
             setOnClickListener { onClick() }
         }
@@ -599,8 +645,8 @@ class MainActivity : Activity(), SensorEventListener {
         // Pil aktif mengikuti target terpilih.
         listOf(tasbihP33 to 33, tasbihP99 to 99).forEach { (pill, n) ->
             val on = tasbihTargetN == n
-            pill.setTextColor(if (on) Color.WHITE else Color.parseColor("#047857"))
-            pill.background = box(if (on) Color.parseColor("#047857") else Color.parseColor("#ECFDF5"), 22f)
+            pill.setTextColor(if (on) Color.WHITE else gold)
+            pill.background = box(if (on) Color.parseColor("#047857") else tintColor, 22f)
         }
         tasbihDots.removeAllViews()
         val total = if (tasbihTargetN == 33) 33 else 11
@@ -610,7 +656,7 @@ class MainActivity : Activity(), SensorEventListener {
             tasbihDots.addView(View(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(if (i < filled) Color.parseColor("#047857") else Color.parseColor("#D1FAE5"))
+                    setColor(if (i < filled) Color.parseColor("#047857") else dotEmpty)
                 }
                 layoutParams = LinearLayout.LayoutParams((7 * d).toInt(), (7 * d).toInt()).apply {
                     setMargins((2 * d).toInt(), 0, (2 * d).toInt(), 0)
@@ -643,7 +689,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun dateText() =
-        getString(R.string.date_header, SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id")).format(Date()))
+        getString(R.string.date_header, SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id")).format(Date()), Hijri.label(Hijri.hariIni()))
 
     private fun dayKey(): String {
         val c = java.util.Calendar.getInstance()
@@ -678,13 +724,27 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun applyLocation(latLng: Pair<Double, Double>?, source: String) {
+    private fun applyLocation(latLng: Pair<Double, Double>?, sourceRes: Int) {
+        locSourceRes = sourceRes
+        locFromGps = latLng != null && sourceRes == R.string.source_gps
         if (latLng != null) { lat = latLng.first; lon = latLng.second }
         qibla = Prayer.qiblaBearing(lat, lon)
         declination = GeomagneticField(lat.toFloat(), lon.toFloat(), 0f, System.currentTimeMillis()).declination
-        qiblaInfo.text = getString(R.string.qibla_info, String.format(Locale.US, "%.1f", qibla), source,
+        qiblaInfo.text = getString(R.string.qibla_info, String.format(Locale.US, "%.1f", qibla), getString(sourceRes),
             String.format(Locale.US, "%.4f", lat), String.format(Locale.US, "%.4f", lon))
         compass.qiblaDeg = qibla.toFloat()
+        // Status jadwal ikut menyebut sumber lokasi supaya fallback Jakarta terlihat, bukan diam-diam.
+        if (fetchAttempted) updateStatus(lastFetchOk)
+    }
+
+    /** Lokasi terakhir yang diketahui sistem dari provider mana pun; null bila belum ada sama sekali. */
+    private fun lastKnown(lm: LocationManager): Pair<Double, Double>? {
+        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+            try {
+                lm.getLastKnownLocation(p)?.let { return it.latitude to it.longitude }
+            } catch (_: SecurityException) { /* provider butuh izin lebih tinggi: coba berikutnya */ }
+        }
+        return null
     }
 
     /** force=true dari tombol Perbarui; selain itu fetch hanya bila jadwal basi/kosong. */
@@ -692,7 +752,7 @@ class MainActivity : Activity(), SensorEventListener {
         val prefs = getSharedPreferences("rakhirat", 0)
         val hasSaved = prefs.contains("lat")
         val saved = Prayer.loc(this)
-        applyLocation(if (hasSaved) saved else null, getString(if (hasSaved) R.string.source_saved else R.string.source_fallback))
+        applyLocation(if (hasSaved) saved else null, if (hasSaved) R.string.source_saved else R.string.source_fallback)
         val needFetch = { force || Prayer.isStale(this) || timesCache.isEmpty() }
         val hasFine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val hasCoarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -703,24 +763,39 @@ class MainActivity : Activity(), SensorEventListener {
         try {
             val lm = getSystemService(LocationManager::class.java)
             val provider = if (hasFine) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER // GPS wajib FINE
-            if (Build.VERSION.SDK_INT >= 30) { // lokasi terkini, bukan last-known berumur jam-jaman
-                if (needFetch()) fetch() // jangan tunggu GPS (bisa 30 dtk+): jadwal dari lokasi tersimpan dulu, callback memicu refetch
-                lm.getCurrentLocation(provider, null, mainExecutor) { loc ->
-                    if (loc != null) {
-                        applyLocation(loc.latitude to loc.longitude, getString(R.string.source_gps))
-                        if (fetching) dirtyLoc = true else if (needFetch() || saved != (loc.latitude to loc.longitude)) fetch()
-                    } else {
-                        applyLocation(if (hasSaved) saved else null, getString(if (hasSaved) R.string.source_saved else R.string.source_fallback))
-                        if (needFetch()) fetch()
+            if (Build.VERSION.SDK_INT >= 30) {
+                // 1) Last-known dari provider mana pun dipakai seketika: biasanya sudah terisi hitungan detik
+                //    oleh sistem/app lain, jadi jadwal langsung daerah user tanpa menunggu GPS.
+                val lk = lastKnown(lm)
+                if (lk != null) applyLocation(lk, R.string.source_gps)
+                if (needFetch() || (lk != null && saved != lk)) fetch() // fetch() no-op bila sedang berlangsung; callback di bawah memicu refetch
+                // 2) Lokasi terkini berantai: provider utama (GPS bila FINE) → provider lain (Network cepat di dalam ruangan).
+                fun onFix(p: Pair<Double, Double>?) {
+                    if (p != null) {
+                        applyLocation(p, R.string.source_gps)
+                        if (fetching) dirtyLoc = true else if (needFetch() || saved != p) fetch()
+                    } else if (needFetch()) fetch()
+                }
+                fun tryCurrent(prov: String, other: String, depth: Int) {
+                    try {
+                        lm.getCurrentLocation(prov, null, mainExecutor) { loc ->
+                            if (loc != null) onFix(loc.latitude to loc.longitude)
+                            else if (depth == 0) tryCurrent(other, prov, 1) // sekali saja pindah provider, lalu menyerah
+                            else onFix(null)
+                        }
+                    } catch (_: SecurityException) {
+                        if (depth == 0) tryCurrent(other, prov, 1) else onFix(null)
                     }
                 }
+                val other = if (provider == LocationManager.GPS_PROVIDER) LocationManager.NETWORK_PROVIDER else LocationManager.GPS_PROVIDER
+                tryCurrent(provider, other, 0)
             } else {
-                val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                if (loc != null) applyLocation(loc.latitude to loc.longitude, getString(R.string.source_gps))
-                if (needFetch() || (loc != null && saved != (loc.latitude to loc.longitude))) fetch()
+                val lk = lastKnown(lm)
+                if (lk != null) applyLocation(lk, R.string.source_gps)
+                if (needFetch() || (lk != null && saved != lk)) fetch()
             }
         } catch (_: SecurityException) {
-            applyLocation(if (hasSaved) saved else null, getString(if (hasSaved) R.string.source_saved else R.string.source_fallback))
+            applyLocation(if (hasSaved) saved else null, if (hasSaved) R.string.source_saved else R.string.source_fallback)
             if (needFetch()) fetch()
         }
     }
@@ -740,7 +815,7 @@ class MainActivity : Activity(), SensorEventListener {
         val exactOff = Build.VERSION.SDK_INT >= 31 &&
             !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
         val failed = !ok && timesCache.isEmpty()
-        status.text = getString(when {
+        val base = getString(when {
             failed -> R.string.status_failed
             notifOff && exactOff -> R.string.status_both_off
             notifOff -> R.string.status_notif_off
@@ -748,6 +823,8 @@ class MainActivity : Activity(), SensorEventListener {
             !ok -> R.string.status_offline
             else -> R.string.status_ok
         })
+        // Sebutkan sumber lokasi di baris status: user harus bisa tahu jadwalnya dari daerahnya atau dari fallback Jakarta.
+        status.text = if (locSourceRes != 0) "$base · ${getString(locSourceRes)}" else base
         val action: (() -> Unit)? = when {
             failed -> { { status.text = getString(R.string.status_loading); fetch() } }
             exactOff -> { { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)) } }
@@ -768,7 +845,7 @@ class MainActivity : Activity(), SensorEventListener {
         fetching = true; lastFetchAt = System.currentTimeMillis()
         fetchAttempted = true
         val ctx = applicationContext
-        Prayer.fetchFresh(ctx, lat, lon) { ok ->
+        Prayer.fetchFresh(ctx, lat, lon, saveLocation = locFromGps) { ok ->
             runOnUiThread {
                 fetching = false
                 if (isFinishing) return@runOnUiThread
@@ -796,21 +873,21 @@ class MainActivity : Activity(), SensorEventListener {
             val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding((18 * d).toInt(), (15 * d).toInt(), (18 * d).toInt(), (15 * d).toInt())
-                if (isNext) background = box(Color.parseColor("#ECFDF5"), 14f).apply {
+                if (isNext) background = box(tintColor, 14f).apply {
                     val lp = LinearLayout.LayoutParams(-1, -2); lp.setMargins((8 * d).toInt(), 0, (8 * d).toInt(), 0); layoutParams = lp
                 }
             }
             val nameTv = tv(15, if (past) sub else ink, isNext).apply { text = Prayer.label(name); if (!isNext) typeface = tfRegular; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
             val timeTv = tv(15, if (isNext) gold else if (past) sub else ink, isNext).apply {
                 text = Prayer.normalize(time); if (!isNext) typeface = tfMedium
-                if (isNext) setTextColor(Color.parseColor("#047857"))
+                if (isNext) setTextColor(gold)
             }
             row.addView(nameTv)
             row.addView(timeTv)
             list.addView(row)
             if (name != avail.last()) list.addView(View(this).apply {
                 layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt()).apply { setMargins((18 * d).toInt(), 0, (18 * d).toInt(), 0) }
-                setBackgroundColor(Color.parseColor("#F1F5F4"))
+                setBackgroundColor(borderColor)
             })
         }
         updateCountdown()
@@ -825,6 +902,12 @@ class MainActivity : Activity(), SensorEventListener {
         val diff = atMs - nowMs
         heroCount.text = getString(R.string.hero_countdown, diff / 3600000, (diff / 60000) % 60, (diff / 1000) % 60,
             if (tomorrow) getString(R.string.countdown_tomorrow) else "")
+        // Fraksi waktu yang sudah berlalu sejak sholat sebelumnya (semalam bila semua hari ini sudah lewat).
+        val valid = Prayer.names.mapNotNull { n -> times[n]?.let { Prayer.at(it) }?.takeIf { it >= 0 }?.let { n to it } }
+        val prevMs = valid.filter { it.second <= nowMs }.maxByOrNull { it.second }?.second
+            ?: valid.maxByOrNull { it.second }?.let { Prayer.at(times[it.first] ?: return, -1) } ?: atMs
+        val span = (atMs - prevMs).coerceAtLeast(1)
+        heroBar.fraction = 1f - diff.toFloat() / span
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -877,6 +960,20 @@ class MainActivity : Activity(), SensorEventListener {
     }
 }
 
+/** Garis progres tipis di hero: fraksi waktu menuju sholat berikutnya. Preallocated, tanpa alokasi di onDraw. */
+class ThinBar(ctx: android.content.Context) : View(ctx) {
+    var fraction: Float = 0f
+        set(value) { field = value.coerceIn(0f, 1f); invalidate() }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(70, 255, 255, 255) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6EE7B7") }
+    override fun onDraw(c: Canvas) {
+        val h = height.toFloat(); val r = h / 2f
+        c.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, track)
+        val w = width * fraction
+        if (w > 0f) c.drawRoundRect(0f, 0f, w, h, r, r, fill)
+    }
+}
+
 /** Ornamen bulan sabit emas kecil untuk hero. */
 class CrescentView(ctx: android.content.Context) : View(ctx) {
     private val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6EE7B7") }
@@ -899,22 +996,24 @@ class CrescentView(ctx: android.content.Context) : View(ctx) {
 class CompassView(ctx: android.content.Context) : View(ctx) {
     var azimuthDeg = 0f; var qiblaDeg = 295f; var aligned = false
     private val d = ctx.resources.displayMetrics.density
+    private val dark = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
     private val displayTf = ctx.resources.getFont(R.font.manrope_medium)
     // Semua Paint/Path dibuat sekali; onDraw jalan ~50Hz jadi tidak boleh alokasi (lint DrawAllocation).
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(if (dark) "#22352A" else "#FFFFFF") }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
-    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * d; color = Color.parseColor("#C3CAD2") }
+    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * d; color = Color.parseColor(if (dark) "#3A4A41" else "#C3CAD2") }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#6B7280"); textAlign = Paint.Align.CENTER; textSize = 13f * d; typeface = displayTf
+        color = Color.parseColor(if (dark) "#9CA3AF" else "#6B7280"); textAlign = Paint.Align.CENTER; textSize = 13f * d; typeface = displayTf
     }
     private val kaabaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#111827") }
     private val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBBF24") }
     private val triPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tri = Path()
-    private val gold = Color.parseColor("#047857")
-    private val muted = Color.parseColor("#6B7280")
-    private val ringIdle = Color.parseColor("#D1D5DB")
+    private val gold = Color.parseColor(if (dark) "#34D399" else "#047857")
+    private val muted = Color.parseColor(if (dark) "#9CA3AF" else "#6B7280")
+    private val ringIdle = Color.parseColor(if (dark) "#3A4A41" else "#D1D5DB")
     private val dirs = arrayOf("U", "T", "S", "B")
 
     override fun onDraw(c: Canvas) {
