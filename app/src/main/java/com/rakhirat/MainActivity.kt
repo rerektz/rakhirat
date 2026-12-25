@@ -305,7 +305,7 @@ class MainActivity : Activity(), SensorEventListener {
                     isClickable = true; contentDescription = getString(R.string.cd_settings)
                     setOnClickListener { showPage(5) }
                     addView(ImageView(this@MainActivity).apply {
-                        setImageResource(android.R.drawable.ic_menu_preferences)
+                        setImageResource(R.drawable.ic_gear)
                         setColorFilter(sub); contentDescription = null
                         layoutParams = LinearLayout.LayoutParams((22 * d).toInt(), (22 * d).toInt())
                     })
