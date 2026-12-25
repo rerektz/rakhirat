@@ -496,14 +496,14 @@ class MainActivity : Activity(), SensorEventListener {
             setOnClickListener { onClick() }
         }
         fun texts(title: TextView, desc: TextView) = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            orientation = LinearLayout.VERTICAL // layoutParams dipasang pemanggil sesuai orientasi parent (fix kartu raksasa)
             addView(title); addView(desc)
         }
         fun switchRow(titleText: String, descText: String, checked: Boolean, onChange: (Boolean) -> Unit) =
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                addView(texts(rowTitle(titleText), rowDesc().apply { text = descText }))
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+                addView(texts(rowTitle(titleText), rowDesc().apply { text = descText }), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(Switch(this@MainActivity).apply {
                     isChecked = checked
                     setOnCheckedChangeListener { _, b -> onChange(b) }
@@ -516,9 +516,10 @@ class MainActivity : Activity(), SensorEventListener {
         setLocStatus = rowDesc()
         val locCard = cardBox().apply {
             addView(section(getString(R.string.set_location))); gap(this, 12)
-            addView(texts(rowTitle(getString(R.string.set_loc_row)), setLocStatus)); gap(this, 14)
+            addView(texts(rowTitle(getString(R.string.set_loc_row)), setLocStatus), LinearLayout.LayoutParams(-1, -2)); gap(this, 14)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
                 addView(pill(getString(R.string.btn_refresh)) { locate(force = true) },
                     LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, (5 * d).toInt(), 0) })
                 addView(pill(getString(R.string.set_open)) { appSettings() },
@@ -531,7 +532,8 @@ class MainActivity : Activity(), SensorEventListener {
             addView(section(getString(R.string.set_reminders))); gap(this, 12)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                addView(texts(rowTitle(getString(R.string.set_notif_title)), setNotifStatus))
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+                addView(texts(rowTitle(getString(R.string.set_notif_title)), setNotifStatus), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(pill(getString(R.string.set_open)) {
                     startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
@@ -540,7 +542,8 @@ class MainActivity : Activity(), SensorEventListener {
             gap(this, 16)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                addView(texts(rowTitle(getString(R.string.set_exact_title)), setExactStatus))
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+                addView(texts(rowTitle(getString(R.string.set_exact_title)), setExactStatus), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(pill(getString(R.string.set_open)) {
                     if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
                 })
@@ -563,7 +566,8 @@ class MainActivity : Activity(), SensorEventListener {
             gap(this, 16)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                addView(texts(rowTitle(getString(R.string.set_install_title)), setInstallStatus))
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+                addView(texts(rowTitle(getString(R.string.set_install_title)), setInstallStatus), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(pill(getString(R.string.set_open)) {
                     startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         android.net.Uri.parse("package:$packageName")))
@@ -587,7 +591,7 @@ class MainActivity : Activity(), SensorEventListener {
         renderSettings()
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(tv(24, ink, true).apply { text = getString(R.string.set_title) })
+            addView(tv(20, ink, true).apply { text = getString(R.string.set_title) })
             gap(this, 16); addView(locCard); gap(this, 14); addView(remindCard); gap(this, 14); addView(updateCard); gap(this, 14); addView(aboutCard)
         }
     }
