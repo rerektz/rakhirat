@@ -1,8 +1,13 @@
 package com.rakhirat
 
+import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -67,14 +72,45 @@ object Updater {
     fun skip(ctx: Context, version: String) =
         ctx.getSharedPreferences("rakhirat", 0).edit().putString("updateSkipped", version).apply()
 
-    /** Unduh APK ke folder Downloads; notif progress bawaan sistem, tap selesai = buka installer. */
+    private var pendingInstall: BroadcastReceiver? = null
+
+    /**
+     * Unduh APK ke folder Downloads; notif progress bawaan sistem.
+     * Saat unduhan selesai, installer Android dibuka otomatis (best effort: Android bisa menolak start
+     * activity dari background — bila itu terjadi, tap notif DownloadManager tetap membuka installer).
+     * Tap "Install" terakhir di halaman sistem tidak bisa dibypass app non-sistem mana pun.
+     */
+    // SuppressLint: overload registerReceiver berflag hanya ada di API 33+; di bawahnya broadcast sistem ini terproteksi.
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     fun download(ctx: Context, apk: Uri, version: String) {
+        val dm = ctx.getSystemService(DownloadManager::class.java)
         val req = DownloadManager.Request(apk).apply {
             setTitle(ctx.getString(R.string.update_dl_title, version))
             setMimeType("application/vnd.android.package-archive")
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "Akhirat-$version.apk")
         }
-        ctx.getSystemService(DownloadManager::class.java).enqueue(req)
+        val id = dm.enqueue(req)
+        pendingInstall?.let { try { ctx.unregisterReceiver(it) } catch (_: Exception) {} }
+        val recv = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) != id) return
+                try { c.unregisterReceiver(this) } catch (_: Exception) {}
+                if (pendingInstall === this) pendingInstall = null
+                try {
+                    val uri = dm.getUriForDownloadedFile(id) ?: return
+                    c.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    })
+                } catch (_: Exception) { /* BAL diblokir OS: user tinggal tap notif unduhan */ }
+            }
+        }
+        pendingInstall = recv
+        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(recv, filter, Context.RECEIVER_NOT_EXPORTED)
+            else ctx.registerReceiver(recv, filter)
+        } catch (_: Exception) { pendingInstall = null }
     }
 }
