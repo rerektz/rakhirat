@@ -16,22 +16,25 @@ class AzanReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val times = Prayer.load(ctx)
         val next = Prayer.nextPrayer(times, System.currentTimeMillis() + 60_000)
-        val nextText = next?.let { "Berikutnya ${Prayer.label(it.first)} ${Prayer.normalize(times[it.first] ?: "")}" } ?: ""
-        // Layout custom: logo + judul + isi saja. Baris nama app bawaan sistem tidak ikut (heads-up &amp; isi penuh diganti total).
+        val nextText = next?.let {
+            ctx.getString(R.string.notif_next, Prayer.label(it.first), Prayer.normalize(times[it.first] ?: ""))
+        } ?: ""
+        // Layout custom: logo + judul + isi saja. Baris nama app bawaan sistem tidak ikut (heads-up & isi penuh diganti total).
         // Komposisi: judul = nama + jam sholat; isi hanya di versi besar; baris berikutnya selalu terlihat.
         val prayerTime = times[name]?.let { Prayer.normalize(it) } ?: ""
+        val title = if (prayerTime.isNotEmpty()) ctx.getString(R.string.notif_title_time, label, prayerTime) else label
         fun rv(big: Boolean) = android.widget.RemoteViews(ctx.packageName, R.layout.notif_azan).apply {
-            setTextViewText(R.id.tv_title, if (prayerTime.isNotEmpty()) "$label · $prayerTime" else label)
-            setTextViewText(R.id.tv_text, "Saatnya menunaikan sholat.")
+            setTextViewText(R.id.tv_title, title)
+            setTextViewText(R.id.tv_text, ctx.getString(R.string.notif_body))
             setViewVisibility(R.id.tv_text, if (big) android.view.View.VISIBLE else android.view.View.GONE)
             setTextViewText(R.id.tv_next, nextText)
             setViewVisibility(R.id.tv_next, if (nextText.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE)
         }
         val n = Notification.Builder(ctx, "azan")
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setColor(android.graphics.Color.parseColor("#0B6E4F"))
-            .setContentTitle("Waktu $label") // fallback bila custom view tak dipakai sistem
-            .setContentText("Saatnya sholat $label. $nextText")
+            .setSmallIcon(R.drawable.ic_notif)
+            .setColor(android.graphics.Color.parseColor("#047857"))
+            .setContentTitle(ctx.getString(R.string.notif_fallback_title, label)) // fallback bila custom view tak dipakai sistem
+            .setContentText(ctx.getString(R.string.notif_fallback_text, label, nextText))
             .setCustomContentView(rv(false))
             .setCustomBigContentView(rv(true))
             .setCustomHeadsUpContentView(rv(false))
@@ -65,7 +68,7 @@ class AyatReceiver : BroadcastReceiver() {
             setTextViewText(R.id.tv_next, "\u201C${a.arab}\u201D")
         }
         val n = Notification.Builder(ctx, "ayat")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notif)
             .setColor(android.graphics.Color.parseColor("#047857"))
             .setContentTitle(a.sumber)
             .setContentText(a.arti)

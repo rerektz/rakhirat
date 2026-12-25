@@ -10,7 +10,7 @@
         android:layout_width="48dp"
         android:layout_height="48dp"
         android:background="#111827"
-        android:contentDescription="Logo"
+        android:contentDescription="@string/cd_logo"
         android:padding="8dp"
         android:src="@drawable/logo_r" />
 
@@ -25,7 +25,7 @@
             android:id="@+id/tv_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-medium"
+            android:fontFamily="@font/manrope_medium"
             android:letterSpacing="0.02"
             android:textColor="#FFFFFF"
             android:textSize="17sp" />
@@ -44,7 +44,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="7dp"
-            android:fontFamily="sans-serif-medium"
+            android:fontFamily="@font/manrope_medium"
             android:textColor="#6EE7B7"
             android:textSize="12sp" />
     </LinearLayout>

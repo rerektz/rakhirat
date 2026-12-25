@@ -31,6 +31,7 @@ class PrayerTest {
     }
     @Test fun apiDateParsesAladhanFormat() {
         assertEquals("2024-12-24", Prayer.apiDate("24 Dec 2024"))
+        assertEquals("2026-12-25", Prayer.apiDate("25-12-2026")) // format live Aladhan: dd-MM-yyyy
         assertEquals(null, Prayer.apiDate("kemarin"))
     }
     @Test fun nextAtRollsToTomorrowWhenPast() {

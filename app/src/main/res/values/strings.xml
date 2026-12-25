@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Akhirat</string>
+    <string name="cd_logo">Logo RCanvas</string>
+    <string name="cd_compass">Kompas kiblat</string>
+    <string name="cd_refresh">Perbarui lokasi dan jadwal</string>
+
+    <string name="hero_loading">MEMUAT JADWAL</string>
+    <string name="time_placeholder">--:--</string>
+    <string name="status_loading">Memuat jadwal…</string>
+    <string name="qibla_label">ARAH KIBLAT</string>
+    <string name="qibla_hint_default">Tahan HP datar, putar badanmu…</string>
+    <string name="qibla_info">Kiblat %1$s° dari utara · %2$s\nLat %3$s, Lon %4$s</string>
+    <string name="source_gps">lokasi GPS</string>
+    <string name="source_saved">lokasi tersimpan</string>
+    <string name="source_fallback">Jakarta (fallback)</string>
+    <string name="btn_refresh">Perbarui lokasi</string>
+    <string name="ayat_today_label">AYAT HARI INI</string>
+    <string name="ayat_pilihan_label">AYAT PILIHAN</string>
+    <string name="ayat_quote">“%1$s”</string>
+    <string name="ayat_counter">%1$d / %2$d</string>
+    <string name="btn_prev">Sebelumnya</string>
+    <string name="btn_next">Berikutnya</string>
+    <string name="hari_ini">HARI INI</string>
+    <string name="peristiwa_berikutnya">PERISTIWA BERIKUTNYA</string>
+    <string name="hijri_month_title">%1$s %2$d H</string>
+    <string name="kal_today_sub">%1$s\nHisab, bisa beda ±1 hari</string>
+    <string name="countdown_today">hari ini</string>
+    <string name="countdown_days">%1$d hari lagi</string>
+    <string name="event_format">%1$s · %2$d %3$s %4$d H\n%5$s · %6$s</string>
+    <string name="tasbih_label">TASBIH</string>
+    <string name="tasbih_zero">0</string>
+    <string name="tasbih_33">33</string>
+    <string name="tasbih_99">99</string>
+    <string name="tasbih_target">Target %1$d</string>
+    <string name="tasbih_reset">Reset</string>
+    <string name="tasbih_tap">Ketuk untuk berdzikir</string>
+    <string name="date_header">%1$s\nKemenag RI</string>
+    <string name="status_failed">Gagal memuat (perlu internet) — ketuk untuk coba lagi.</string>
+    <string name="status_notif_off">Jadwal tampil, tapi notifikasi azan belum diizinkan — ketuk untuk atur.</string>
+    <string name="status_exact_off">Azan mungkin molor — ketuk untuk aktifkan izin alarm exact.</string>
+    <string name="status_both_off">Notifikasi &amp; alarm exact belum aktif — ketuk untuk atur.</string>
+    <string name="status_offline">Offline — menampilkan jadwal terakhir.</string>
+    <string name="status_ok">Jadwal terpasang · azan akan dinotifikasikan</string>
+    <string name="hero_next">SHOLAT BERIKUTNYA · %1$s</string>
+    <string name="hero_countdown">dalam %1$d:%2$02d:%3$02d lagi%4$s</string>
+    <string name="countdown_tomorrow"> (besok)</string>
+    <string name="dir_kanan">kanan</string>
+    <string name="dir_kiri">kiri</string>
+    <string name="hint_compass_bad">Kompas tidak akurat — jauhkan HP dari magnet/logam</string>
+    <string name="hint_aligned">Pas — kamu sudah menghadap kiblat</string>
+    <string name="hint_near">Hampir pas · %1$s %2$d° lagi</string>
+    <string name="hint_turn">Putar ke %1$s %2$d°</string>
+    <string name="hint_no_sensor">HP ini tidak punya sensor kompas — pakai arah dari utara di bawah.</string>
+
+    <string name="nav_jadwal">Jadwal</string>
+    <string name="nav_kiblat">Kiblat</string>
+    <string name="nav_ayat">Ayat</string>
+    <string name="nav_kalender">Kalender</string>
+    <string name="nav_tasbih">Tasbih</string>
+
+    <string name="notif_body">Saatnya menunaikan sholat.</string>
+    <string name="notif_title_time">%1$s · %2$s</string>
+    <string name="notif_next">Berikutnya %1$s %2$s</string>
+    <string name="notif_fallback_title">Waktu %1$s</string>
+    <string name="notif_fallback_text">Saatnya sholat %1$s. %2$s</string>
+    <string name="notif_channel_azan">Pengingat Azan</string>
+    <string name="notif_channel_azan_desc">Diberitahukan saat waktu sholat tiba</string>
+    <string name="notif_channel_ayat">Ayat Harian</string>
+    <string name="notif_channel_ayat_desc">Satu ayat pilihan tiap hari, jam acak</string>
+
+    <string-array name="weekdays_short">
+        <item>Sen</item>
+        <item>Sel</item>
+        <item>Rab</item>
+        <item>Kam</item>
+        <item>Jum</item>
+        <item>Sab</item>
+        <item>Min</item>
+    </string-array>
+</resources>

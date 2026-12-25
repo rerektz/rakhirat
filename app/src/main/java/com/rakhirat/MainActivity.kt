@@ -2,13 +2,15 @@ package com.rakhirat
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlarmManager
+import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
+import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -18,8 +20,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -33,9 +37,8 @@ import kotlin.math.*
 
 class MainActivity : Activity(), SensorEventListener {
     // Gaya A Bersih Hijau (pilihan user): putih + zamrud #047857, Manrope semua — tanpa serif, tanpa emas.
-    private val bg = Color.parseColor("#FFFFFF")
     private val ink = Color.parseColor("#111827"); private val sub = Color.parseColor("#6B7280")
-    private val accent = Color.parseColor("#6B7280"); private val gold = Color.parseColor("#047857")
+    private val gold = Color.parseColor("#047857")
     private val heroGold = Color.parseColor("#6EE7B7"); private val heroInk = Color.parseColor("#FFFFFF")
 
     private lateinit var list: LinearLayout
@@ -45,7 +48,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var jadwalPage: LinearLayout; private lateinit var kiblatPage: LinearLayout
     private lateinit var navJadwal: TextView; private lateinit var navKiblat: TextView
     private lateinit var navJadwalIcon: ImageView; private lateinit var navKiblatIcon: ImageView
-    private val navIdle = Color.parseColor("#9CA3AF")
+    private val navIdle = Color.parseColor("#6B7280") // 4.83:1 di putih; #9CA3AF cuma 2.54:1 (gagal AA)
     private val tfDisplay by lazy { resources.getFont(R.font.manrope_light) } // angka hero & jam baris: ringan, lapang
     private lateinit var navJadwalItem: LinearLayout
     private lateinit var navKiblatItem: LinearLayout
@@ -64,45 +67,39 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var kalGrid: LinearLayout; private lateinit var kalPrev: TextView; private lateinit var kalNext: TextView
     private var kalYear = Hijri.hariIni().tahun; private var kalMonth = Hijri.hariIni().bulan
     private lateinit var tasbihCount: TextView; private lateinit var tasbihTarget: TextView; private lateinit var tasbihDots: LinearLayout
+    private lateinit var tasbihP33: TextView; private lateinit var tasbihP99: TextView
     private var tasbihN = 0; private var tasbihTargetN = 33
     private var showKiblat = false; private var resumed = false
+    private var currentPage = 0
+    private lateinit var scrollView: ScrollView; private lateinit var navBar: LinearLayout
     private lateinit var dateTv: TextView
     private var lat = -6.2088; private var lon = 106.8456 // fallback Jakarta
     private var qibla = Prayer.qiblaBearing(lat, lon)
+    private var declination = 0f
     private val handler = Handler(Looper.getMainLooper())
     private var accel: FloatArray? = null; private var magnet: FloatArray? = null
-    private val rotMatrix = FloatArray(9); private val orientValues = FloatArray(3) // dipakai ulang: event sensor ~50Hz
+    private val rotMatrix = FloatArray(9); private val remapMatrix = FloatArray(9); private val orientValues = FloatArray(3) // dipakai ulang: event sensor ~50Hz
     private var smoothAzimuth: Double? = null
     private var timesCache: Map<String, String> = emptyMap()
     private var fetching = false
     private var lastFetchAt = 0L
     private var dirtyLoc = false // lokasi berubah di tengah fetch: ulangi sekali selesai
     private var compassBad = false
+    private var compassAvailable = true
     private var lastHint = ""
+    private var lastDayKey = ""
+    private var lastFetchOk = true
+    private var lastExactOk = true
+    private var fetchAttempted = false
 
     private fun box(color: Int, radiusDp: Float): GradientDrawable {
         val d = resources.displayMetrics.density
         return GradientDrawable().apply { setColor(color); cornerRadius = radiusDp * d }
     }
-    // Font lokal (res/font): Marcellus display + Manrope body. Bold = file Manrope-Bold asli, bukan faux-bold Roboto.
+    // Font lokal (res/font): Manrope body. Bold = file Manrope-Bold asli, bukan faux-bold Roboto.
     private val tfRegular by lazy { resources.getFont(R.font.manrope_regular) }
     private val tfMedium by lazy { resources.getFont(R.font.manrope_medium) }
     private val tfBold by lazy { resources.getFont(R.font.manrope_bold) }
-    private val tfLight by lazy { resources.getFont(R.font.manrope_light) }
-
-
-    /** Bola cahaya lembut di belakang kartu: gradien radial ke transparan, memberi kedalaman kaca tanpa blur mahal. */
-    private fun orb(alphaColor: Int, sizeDp: Int, gravity: Int, marginTop: Int = 0, marginEnd: Int = 0): View =
-        View(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; gradientType = GradientDrawable.RADIAL_GRADIENT
-                colors = intArrayOf(alphaColor, Color.TRANSPARENT)
-            }
-            val d = resources.displayMetrics.density; val s = (sizeDp * d).toInt()
-            layoutParams = FrameLayout.LayoutParams(s, s).apply {
-                this.gravity = gravity; topMargin = (marginTop * d).toInt(); rightMargin = (marginEnd * d).toInt(); leftMargin = (marginEnd * d).toInt()
-            }
-        }
 
     /** Kartu putih bersih berbatas rambut tipis — tanpa bayangan tebal, tanpa efek kaca. */
     private fun cardBox(): LinearLayout {
@@ -136,20 +133,36 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.POST_NOTIFICATIONS), 1)
+        // Pulihkan state sebelum view dibangun supaya nilai awal widget sudah benar.
+        savedInstanceState?.let {
+            currentPage = it.getInt("page", 0)
+            ayatIdx = it.getInt("ayatIdx", ayatIdx)
+            tasbihN = it.getInt("tasbihN", 0)
+            tasbihTargetN = it.getInt("tasbihTargetN", 33)
+            kalYear = it.getInt("kalYear", kalYear)
+            kalMonth = it.getInt("kalMonth", kalMonth)
+        }
+        // Minta izin yang belum ada saja; jangan tanya ulang tiap cold start.
+        val missing = ArrayList<String>()
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+            missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            missing.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
         // Settings exact-alarm hanya sekali, bukan setiap cold start.
-        if (Build.VERSION.SDK_INT >= 31 && !getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
+        if (Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
             && !getSharedPreferences("rakhirat", 0).getBoolean("askedExact", false)) {
             getSharedPreferences("rakhirat", 0).edit().putBoolean("askedExact", true).apply()
-            startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
         }
 
         val d = resources.displayMetrics.density; val pad = (20 * d).toInt()
         // Skala modular 12 / 16 / 18 / 24 / display: label mikro 12 letterspaced, isi 16, penekanan 18, wordmark 24, jam 72.
-        heroName = tv(12, heroGold).apply { gravity = Gravity.CENTER; letterSpacing = 0.28f; typeface = tfMedium; text = "MEMUAT JADWAL" }
-        heroTime = tv(68, heroInk).apply { gravity = Gravity.CENTER; typeface = tfDisplay; includeFontPadding = false; setLineSpacing(0f, 0.95f); text = "--:--" }
+        heroName = tv(12, heroGold).apply { gravity = Gravity.CENTER; letterSpacing = 0.28f; typeface = tfMedium; text = getString(R.string.hero_loading) }
+        heroTime = tv(68, heroInk).apply { gravity = Gravity.CENTER; typeface = tfDisplay; includeFontPadding = false; setLineSpacing(0f, 0.95f); text = getString(R.string.time_placeholder) }
         heroCount = tv(15, Color.parseColor("#D1FAE5")).apply { gravity = Gravity.CENTER; typeface = tfRegular }
-        status = tv(12, Color.parseColor("#6EE7B7")).apply { gravity = Gravity.CENTER; text = "Memuat jadwal…" }
+        status = tv(12, Color.parseColor("#6EE7B7")).apply { gravity = Gravity.CENTER; text = getString(R.string.status_loading) }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
 
         // Hero = satu-satunya blok gelap: segmen langsung terbaca dari warna, bukan dari border.
@@ -186,25 +199,25 @@ class MainActivity : Activity(), SensorEventListener {
         list.setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
 
         compass = CompassView(this).apply {
-            contentDescription = "Kompas kiblat"
+            contentDescription = getString(R.string.cd_compass)
             val s = (228 * d).toInt(); layoutParams = LinearLayout.LayoutParams(s, s).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
-        qiblaHint = tv(17, ink).apply { gravity = Gravity.CENTER; typeface = tfMedium; text = "Tahan HP datar, putar badanmu…" }
+        qiblaHint = tv(17, ink).apply { gravity = Gravity.CENTER; typeface = tfMedium; text = getString(R.string.qibla_hint_default) }
         qiblaInfo = tv(12, sub).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.35f) }
         val qiblaCard = cardBox().apply {
-            addView(tv(12, sub).apply { text = "ARAH KIBLAT"; gravity = Gravity.CENTER; letterSpacing = 0.28f; typeface = tfMedium })
+            addView(tv(12, sub).apply { text = getString(R.string.qibla_label); gravity = Gravity.CENTER; letterSpacing = 0.28f; typeface = tfMedium })
             gap(this, 16); addView(compass); gap(this, 14); addView(qiblaHint); addView(qiblaInfo)
         }
 
         val refresh = Button(this).apply {
-            text = "Perbarui lokasi"; textSize = 15f; typeface = tfMedium; setAllCaps(false)
+            text = getString(R.string.btn_refresh); textSize = 15f; typeface = tfMedium; setAllCaps(false)
             letterSpacing = 0.02f
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = 28 * d; setColor(Color.parseColor("#047857")) }
             stateListAnimator = null
             elevation = 0f
-            minimumHeight = (52 * d).toInt(); contentDescription = "Perbarui lokasi dan jadwal"
-            setOnClickListener { if (!fetching) { status.text = "Memuat jadwal…"; locate() } }
+            minimumHeight = (52 * d).toInt(); contentDescription = getString(R.string.cd_refresh)
+            setOnClickListener { if (!fetching) { status.text = getString(R.string.status_loading); locate(force = true) } }
         }
 
         // Ayat hari ini: kartu tenang di bawah tombol, ikut berganti saat tanggal lewat tengah malam.
@@ -212,7 +225,7 @@ class MainActivity : Activity(), SensorEventListener {
         ayatArti = tv(13, sub).apply { setLineSpacing(4f, 1.3f) }
         ayatSumber = tv(12, gold).apply { typeface = tfMedium }
         val ayatCard = cardBox().apply {
-            addView(tv(12, sub).apply { text = "AYAT HARI INI"; letterSpacing = 0.28f; typeface = tfMedium })
+            addView(tv(12, sub).apply { text = getString(R.string.ayat_today_label); letterSpacing = 0.28f; typeface = tfMedium })
             gap(this, 12); addView(ayatArab); gap(this, 12); addView(ayatArti); gap(this, 8); addView(ayatSumber)
         }
         updateAyat()
@@ -241,18 +254,17 @@ class MainActivity : Activity(), SensorEventListener {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // targetSdk 36 memaksa edge-to-edge: tambah ruang status bar agar konten tak tertutup jam sistem.
-            setPadding(pad, pad + (28 * d).toInt(), pad, pad)
+            setPadding(pad, pad, pad, pad)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 addView(ImageView(this@MainActivity).apply {
-                    setImageResource(R.drawable.logo_r); contentDescription = "Logo RCanvas"
+                    setImageResource(R.drawable.logo_r); contentDescription = getString(R.string.cd_logo)
                     adjustViewBounds = true
                     layoutParams = LinearLayout.LayoutParams((30 * d).toInt(), (25 * d).toInt())
                 })
                 addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams((10 * d).toInt(), 1) })
                 // Logo sudah huruf R: wordmark cukup "Akhirat" — dibaca utuh jadi RAkhirat tanpa dobel R.
-                addView(tv(24, ink, true).apply { text = "Akhirat" })
+                addView(tv(24, ink, true).apply { text = getString(R.string.app_name) })
                 dateTv = tv(11, sub).apply {
                     text = dateText(); letterSpacing = 0.02f; gravity = Gravity.END; setLineSpacing(2f, 1f)
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -270,27 +282,27 @@ class MainActivity : Activity(), SensorEventListener {
         navKalIcon = navIcon(R.drawable.ic_kalender, navIdle)
         navTasbihIcon = navIcon(R.drawable.ic_tasbih, navIdle)
         navJadwal = tv(10, ink).apply {
-            text = "Jadwal"; gravity = Gravity.CENTER; typeface = tfBold; isClickable = false; letterSpacing = 0.03f
+            text = getString(R.string.nav_jadwal); gravity = Gravity.CENTER; typeface = tfBold; isClickable = false; letterSpacing = 0.03f
         }
         navKiblat = tv(10, navIdle).apply {
-            text = "Kiblat"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
+            text = getString(R.string.nav_kiblat); gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
         }
         navAyat = tv(10, navIdle).apply {
-            text = "Ayat"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
+            text = getString(R.string.nav_ayat); gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
         }
         navKal = tv(10, navIdle).apply {
-            text = "Kalender"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
+            text = getString(R.string.nav_kalender); gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
         }
         navTasbih = tv(10, navIdle).apply {
-            text = "Tasbih"; gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
+            text = getString(R.string.nav_tasbih); gravity = Gravity.CENTER; typeface = tfMedium; isClickable = false; letterSpacing = 0.03f
         }
         navJadwalItem = navItem(navJadwalIcon, navJadwal) { showPage(0) }
         navKiblatItem = navItem(navKiblatIcon, navKiblat) { showPage(1) }
         navAyatItem = navItem(navAyatIcon, navAyat) { showPage(2) }
         navKalItem = navItem(navKalIcon, navKal) { showPage(3) }
         navTasbihItem = navItem(navTasbihIcon, navTasbih) { showPage(4) }
-        val navBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        navBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             background = box(Color.WHITE, 0f)
             layoutParams = LinearLayout.LayoutParams(-1, (68 * d).toInt())
             listOf(navJadwalItem, navKiblatItem, navAyatItem, navKalItem, navTasbihItem).forEachIndexed { i, item ->
@@ -299,6 +311,12 @@ class MainActivity : Activity(), SensorEventListener {
                     setMargins((ml * d).toInt(), (8 * d).toInt(), (mr * d).toInt(), (8 * d).toInt())
                 })
             }
+        }
+        // Nav bar digambar sampai tepi bawah layar (background putih + divider), ikon/label di atas gesture bar.
+        navBar.clipToPadding = false
+        scrollView = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f); addView(root)
+            isFillViewport = true
         }
 
         // Latar: gradien putih -> hijau sangat tipis, tanpa orb/silau — bersih ala Swiss minimal.
@@ -311,36 +329,72 @@ class MainActivity : Activity(), SensorEventListener {
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = FrameLayout.LayoutParams(-1, -1)
-                addView(ScrollView(this@MainActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(-1, 0, 1f); addView(root)
-                })
+                addView(scrollView)
                 addView(View(this@MainActivity).apply {
                     layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt()); setBackgroundColor(Color.parseColor("#EEF2F0"))
                 })
                 addView(navBar)
             })
         })
+        // targetSdk 36 = edge-to-edge di API 35+: ruang status bar & gesture bar diambil dari insets asli, bukan angka tetap.
+        // Di API < 35 jendela belum edge-to-edge, sistem sudah menggeser konten sendiri — jangan ditambah lagi.
+        val content = findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+        content.setOnApplyWindowInsetsListener { _, insets ->
+            if (Build.VERSION.SDK_INT >= 35) {
+                val b = insets.getInsets(WindowInsets.Type.systemBars())
+                scrollView.setPadding(0, b.top, 0, 0)
+                navBar.setPadding(0, 0, 0, b.bottom)
+                val lp = navBar.layoutParams
+                lp.height = (68 * d).toInt() + b.bottom
+                navBar.layoutParams = lp
+            }
+            insets
+        }
+        content.requestApplyInsets()
 
-        // Halaman awal selalu Jadwal: pil + warna tab aktif harus sama sejak cold start, bukan baru benar setelah diketuk.
-        showPage(0)
+        // Halaman awal = halaman tersimpan (default Jadwal): pil + warna tab aktif harus sama sejak cold start.
+        showPage(currentPage)
+        lastDayKey = dayKey()
         timesCache = Prayer.load(this); if (timesCache.isNotEmpty()) render(timesCache)
         locate()
+        lastExactOk = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("page", currentPage)
+        outState.putInt("ayatIdx", ayatIdx)
+        outState.putInt("tasbihN", tasbihN)
+        outState.putInt("tasbihTargetN", tasbihTargetN)
+        outState.putInt("kalYear", kalYear)
+        outState.putInt("kalMonth", kalMonth)
     }
 
     private fun registerSensors() {
         val sm = getSystemService(SensorManager::class.java)
-        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
-        sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        val a = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val m = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+        if (a == null || m == null) {
+            compassAvailable = false
+            qiblaHint.text = getString(R.string.hint_no_sensor)
+            return
+        }
+        compassAvailable = true
+        if (qiblaHint.text == getString(R.string.hint_no_sensor)) qiblaHint.text = getString(R.string.qibla_hint_default)
+        sm.registerListener(this, a, SensorManager.SENSOR_DELAY_UI)
+        sm.registerListener(this, m, SensorManager.SENSOR_DELAY_UI)
     }
 
     /** Pindah halaman 0=Jadwal, 1=Kiblat, 2=Ayat, 3=Kalender, 4=Tasbih; sensor kompas hanya menyala di halaman Kiblat. */
     private fun showPage(page: Int) {
+        currentPage = page
         showKiblat = page == 1
         jadwalPage.visibility = if (page == 0) View.VISIBLE else View.GONE
         kiblatPage.visibility = if (page == 1) View.VISIBLE else View.GONE
         ayatPage.visibility = if (page == 2) View.VISIBLE else View.GONE
         kalPage.visibility = if (page == 3) View.VISIBLE else View.GONE
         tasbihPage.visibility = if (page == 4) View.VISIBLE else View.GONE
+        scrollView.scrollTo(0, 0) // tiap tab mulai dari atas, bukan posisi scroll tab sebelumnya
         if (page == 3) renderKalender()
         val active = Color.parseColor("#047857")
         val items = listOf(
@@ -367,13 +421,13 @@ class MainActivity : Activity(), SensorEventListener {
         val sumber = tv(13, gold).apply { typeface = tfMedium }
         val counter = tv(11, navIdle).apply { gravity = Gravity.CENTER; letterSpacing = 0.08f; typeface = tfMedium }
         val card = cardBox().apply {
-            addView(tv(12, sub).apply { text = "AYAT PILIHAN"; letterSpacing = 0.28f; typeface = tfMedium })
+            addView(tv(12, sub).apply { text = getString(R.string.ayat_pilihan_label); letterSpacing = 0.28f; typeface = tfMedium })
             gap(this, 14); addView(arab); gap(this, 14); addView(arti); gap(this, 10); addView(sumber)
         }
         fun render() {
             val a = Ayat.daftar[ayatIdx]
-            arab.text = a.arab; arti.text = "\u201C${a.arti}\u201D"; sumber.text = a.sumber
-            counter.text = "${ayatIdx + 1} / ${Ayat.daftar.size}"
+            arab.text = a.arab; arti.text = getString(R.string.ayat_quote, a.arti); sumber.text = a.sumber
+            counter.text = getString(R.string.ayat_counter, ayatIdx + 1, Ayat.daftar.size)
         }
         fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
             this.text = text; textSize = 13f; typeface = tfMedium; setAllCaps(false)
@@ -382,8 +436,8 @@ class MainActivity : Activity(), SensorEventListener {
             isClickable = true; minimumHeight = (46 * d).toInt()
             setOnClickListener { onClick() }
         }
-        val prev = pill("Sebelumnya") { ayatIdx = (ayatIdx - 1 + Ayat.daftar.size) % Ayat.daftar.size; render() }
-        val next = pill("Berikutnya") { ayatIdx = (ayatIdx + 1) % Ayat.daftar.size; render() }
+        val prev = pill(getString(R.string.btn_prev)) { ayatIdx = (ayatIdx - 1 + Ayat.daftar.size) % Ayat.daftar.size; render() }
+        val next = pill(getString(R.string.btn_next)) { ayatIdx = (ayatIdx + 1) % Ayat.daftar.size; render() }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(prev, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(0, 0, (5 * d).toInt(), 0) })
@@ -402,7 +456,7 @@ class MainActivity : Activity(), SensorEventListener {
         kalHijri = tv(26, ink).apply { typeface = tfMedium }
         kalMasehi = tv(12, sub).apply { setLineSpacing(2f, 1.3f) }
         val today = cardBox().apply {
-            addView(tv(12, sub).apply { text = "HARI INI"; letterSpacing = 0.28f; typeface = tfMedium })
+            addView(tv(12, sub).apply { text = getString(R.string.hari_ini); letterSpacing = 0.28f; typeface = tfMedium })
             gap(this, 10); addView(kalHijri); gap(this, 8); addView(kalMasehi)
         }
         fun arrow(text: String, onClick: () -> Unit) = tv(20, gold).apply {
@@ -424,12 +478,12 @@ class MainActivity : Activity(), SensorEventListener {
         }
         kalEvent = tv(13, sub).apply { setLineSpacing(5f, 1.35f) }
         val eventCard = cardBox().apply {
-            addView(tv(12, sub).apply { text = "PERISTIWA BERIKUTNYA"; letterSpacing = 0.28f; typeface = tfMedium })
+            addView(tv(12, sub).apply { text = getString(R.string.peristiwa_berikutnya); letterSpacing = 0.28f; typeface = tfMedium })
             gap(this, 10); addView(kalEvent)
         }
         updateKalToday()
         kalRender = {
-            monthTv.text = "${Hijri.bulan[kalMonth - 1]} $kalYear H"
+            monthTv.text = getString(R.string.hijri_month_title, Hijri.bulan[kalMonth - 1], kalYear)
             kalEvent.text = peristiwaBerikutnya(Hijri.hariIni())
         }
         return LinearLayout(this).apply {
@@ -443,8 +497,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun updateKalToday() {
         val hijri = Hijri.hariIni()
         kalHijri.text = Hijri.labelLengkap(hijri)
-        kalMasehi.text = SimpleDateFormat("d MMMM yyyy", Locale("id")).format(Date()) +
-            "\n${hijri.hari} ${Hijri.bulan[hijri.bulan - 1]} ${hijri.tahun} H · hisab, bisa beda ±1 hari"
+        kalMasehi.text = getString(R.string.kal_today_sub,
+            SimpleDateFormat("d MMMM yyyy", Locale("id")).format(Date()))
     }
     private fun peristiwaBerikutnya(today: Hijri.Tanggal): String {
         val all = (today.tahun..today.tahun + 1).flatMap { Hijri.peristiwa(it) }
@@ -455,7 +509,8 @@ class MainActivity : Activity(), SensorEventListener {
         // Tandai tanggal Masehi-nya: peristiwa Hijriah selalu jatuh di tanggal Masehi berbeda tiap tahun.
         val masehi = SimpleDateFormat("d MMMM yyyy", Locale("id")).format(
             java.util.GregorianCalendar(greg.tahun, greg.bulan - 1, greg.hari).time)
-        return "$nama · ${tgl.hari} ${Hijri.bulan[tgl.bulan - 1]} ${tgl.tahun} H\n$masehi · ${if (next.second == 0) "hari ini" else "${next.second} hari lagi"}"
+        val whenText = if (next.second == 0) getString(R.string.countdown_today) else getString(R.string.countdown_days, next.second)
+        return getString(R.string.event_format, nama, tgl.hari, Hijri.bulan[tgl.bulan - 1], tgl.tahun, masehi, whenText)
     }
 
     /** Gambar ulang grid bulan Hijriah yang sedang dipilih; hari ini ditandai pil hijau. */
@@ -464,7 +519,7 @@ class MainActivity : Activity(), SensorEventListener {
         kalRender()
         val today = Hijri.hariIni()
         kalGrid.removeAllViews()
-        val headers = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
+        val headers = resources.getStringArray(R.array.weekdays_short)
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         headers.forEach { h ->
             head.addView(tv(11, navIdle).apply {
@@ -499,36 +554,34 @@ class MainActivity : Activity(), SensorEventListener {
     /** Halaman Tasbih: penghitung besar yang bisa diketuk, target 33/99, getar tiap ketukan. */
     private fun buildTasbihPage(): LinearLayout {
         val d = resources.displayMetrics.density
-        tasbihCount = tv(72, ink).apply { gravity = Gravity.CENTER; typeface = tfDisplay; text = "0"; includeFontPadding = false }
+        tasbihCount = tv(72, ink).apply { gravity = Gravity.CENTER; typeface = tfDisplay; text = getString(R.string.tasbih_zero); includeFontPadding = false }
         tasbihTarget = tv(13, sub).apply { gravity = Gravity.CENTER; typeface = tfMedium }
         tasbihDots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        fun pill(text: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
+        fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
             this.text = text; textSize = 13f; typeface = tfMedium; gravity = Gravity.CENTER
-            setTextColor(if (selected) Color.WHITE else Color.parseColor("#047857"))
-            background = box(if (selected) Color.parseColor("#047857") else Color.parseColor("#ECFDF5"), 22f)
             isClickable = true; minimumHeight = (42 * d).toInt()
             setOnClickListener { onClick() }
         }
-        val target33 = pill("33", true) { tasbihTargetN = 33; tasbihN = 0; renderTasbih() }
-        val target99 = pill("99", false) { tasbihTargetN = 99; tasbihN = 0; renderTasbih() }
-        val reset = pill("Reset", false) { tasbihN = 0; renderTasbih() }
+        tasbihP33 = pill(getString(R.string.tasbih_33)) { tasbihTargetN = 33; tasbihN = 0; renderTasbih() }
+        tasbihP99 = pill(getString(R.string.tasbih_99)) { tasbihTargetN = 99; tasbihN = 0; renderTasbih() }
+        val reset = pill(getString(R.string.tasbih_reset)) { tasbihN = 0; renderTasbih() }
         val targets = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(target33, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, (5 * d).toInt(), 0) })
-            addView(target99, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins((5 * d).toInt(), 0, 0, 0) })
+            addView(tasbihP33, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, (5 * d).toInt(), 0) })
+            addView(tasbihP99, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins((5 * d).toInt(), 0, 0, 0) })
         }
         val tap = tv(15, Color.WHITE).apply {
-            text = "Ketuk untuk berdzikir"; gravity = Gravity.CENTER; typeface = tfMedium
+            text = getString(R.string.tasbih_tap); gravity = Gravity.CENTER; typeface = tfMedium
             background = GradientDrawable().apply { cornerRadius = 28 * d; setColor(Color.parseColor("#047857")) }
             isClickable = true; minimumHeight = (64 * d).toInt()
             setOnClickListener {
-                tasbihN = if (tasbihN >= tasbihTargetN) 1 else tasbihN + 1
+                tasbihN = if (tasbihN >= tasbihTargetN) 0 else tasbihN + 1
                 performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                 renderTasbih()
             }
         }
         val card = cardBox().apply {
-            addView(tv(12, sub).apply { text = "TASBIH"; letterSpacing = 0.28f; typeface = tfMedium; gravity = Gravity.CENTER })
+            addView(tv(12, sub).apply { text = getString(R.string.tasbih_label); letterSpacing = 0.28f; typeface = tfMedium; gravity = Gravity.CENTER })
             gap(this, 10); addView(tasbihCount); gap(this, 6); addView(tasbihTarget)
             gap(this, 14); addView(tasbihDots); gap(this, 16); addView(tap)
         }
@@ -540,12 +593,19 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun renderTasbih() {
-        tasbihCount.text = tasbihN.toString()
-        tasbihTarget.text = "Target $tasbihTargetN"
+        tasbihCount.text = String.format(Locale.US, "%d", tasbihN)
+        tasbihTarget.text = getString(R.string.tasbih_target, tasbihTargetN)
         val d = resources.displayMetrics.density
+        // Pil aktif mengikuti target terpilih.
+        listOf(tasbihP33 to 33, tasbihP99 to 99).forEach { (pill, n) ->
+            val on = tasbihTargetN == n
+            pill.setTextColor(if (on) Color.WHITE else Color.parseColor("#047857"))
+            pill.background = box(if (on) Color.parseColor("#047857") else Color.parseColor("#ECFDF5"), 22f)
+        }
         tasbihDots.removeAllViews()
         val total = if (tasbihTargetN == 33) 33 else 11
-        val filled = if (tasbihTargetN == 33) tasbihN % 34 else (tasbihN % 11)
+        // 99 dibagi 11 titik = 9 ketukan per titik; 33 = 1 titik per ketukan.
+        val filled = if (tasbihTargetN == 33) tasbihN.coerceIn(0, 33) else (tasbihN / 9).coerceIn(0, 11)
         repeat(total) { i ->
             tasbihDots.addView(View(this).apply {
                 background = GradientDrawable().apply {
@@ -565,6 +625,14 @@ class MainActivity : Activity(), SensorEventListener {
         resumed = true
         handler.post(tick)
         if (showKiblat) registerSensors()
+        // Izin exact alarm bisa diberikan saat user kembali dari Settings: pasang ulang alarm tanpa nunggu fetch.
+        if (Build.VERSION.SDK_INT >= 31) {
+            val exactOk = getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+            if (exactOk && !lastExactOk) Prayer.scheduleAll(applicationContext)
+            lastExactOk = exactOk
+        }
+        // Status hanya di-refresh kalau sudah pernah ada fetch/jadwal; saat cold start biarkan teks "Memuat jadwal…".
+        if (fetchAttempted || timesCache.isNotEmpty()) updateStatus(lastFetchOk)
     }
 
     override fun onPause() {
@@ -575,69 +643,130 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun dateText() =
-        SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id")).format(Date()) + "\nKemenag RI"
+        getString(R.string.date_header, SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id")).format(Date()))
+
+    private fun dayKey(): String {
+        val c = java.util.Calendar.getInstance()
+        return "${c.get(java.util.Calendar.YEAR)}-${c.get(java.util.Calendar.DAY_OF_YEAR)}"
+    }
 
     /** Isi kartu ayat dari hari ke-N; dipanggil saat start dan tiap ganti hari di tick. */
     private fun updateAyat() {
-        val c = java.util.Calendar.getInstance()
-        val key = "${c.get(java.util.Calendar.YEAR)}-${c.get(java.util.Calendar.DAY_OF_YEAR)}"
+        val key = dayKey()
         if (key == ayatKey) return
         ayatKey = key
         val a = Ayat.hariIni()
         ayatArab.text = a.arab
-        ayatArti.text = "\u201C${a.arti}\u201D"
+        ayatArti.text = getString(R.string.ayat_quote, a.arti)
         ayatSumber.text = a.sumber
     }
 
     private val tick = object : Runnable {
         override fun run() {
-            dateTv.text = dateText() // header ikut ganti hari saat app terbuka melewati tengah malam
-            updateAyat()
-            updateKalToday()
+            // Header & kalender hanya berubah saat ganti hari: jangan format tanggal tiap detik.
+            val key = dayKey()
+            if (key != lastDayKey) {
+                lastDayKey = key
+                dateTv.text = dateText()
+                updateAyat()
+                updateKalToday()
+                if (currentPage == 3) renderKalender()
+            }
             // Throttle 60s: fetch gagal (offline) tidak boleh di-retry tiap detik oleh tick.
             if (Prayer.isStale(this@MainActivity) && !fetching && System.currentTimeMillis() - lastFetchAt > 60_000) fetch()
             updateCountdown(); handler.postDelayed(this, 1000)
         }
     }
 
-    private fun locate() {
-        fun use(latLng: Pair<Double, Double>?) {
-            if (latLng != null) { lat = latLng.first; lon = latLng.second }
-            qibla = Prayer.qiblaBearing(lat, lon)
-            qiblaInfo.text = "Kiblat %.1f° dari utara · %s\nLat %.4f, Lon %.4f".format(
-                qibla, if (latLng != null) "lokasi GPS" else "Jakarta (fallback)", lat, lon)
-        }
+    private fun applyLocation(latLng: Pair<Double, Double>?, source: String) {
+        if (latLng != null) { lat = latLng.first; lon = latLng.second }
+        qibla = Prayer.qiblaBearing(lat, lon)
+        declination = GeomagneticField(lat.toFloat(), lon.toFloat(), 0f, System.currentTimeMillis()).declination
+        qiblaInfo.text = getString(R.string.qibla_info, String.format(Locale.US, "%.1f", qibla), source,
+            String.format(Locale.US, "%.4f", lat), String.format(Locale.US, "%.4f", lon))
+        compass.qiblaDeg = qibla.toFloat()
+    }
+
+    /** force=true dari tombol Perbarui; selain itu fetch hanya bila jadwal basi/kosong. */
+    private fun locate(force: Boolean = false) {
+        val prefs = getSharedPreferences("rakhirat", 0)
+        val hasSaved = prefs.contains("lat")
+        val saved = Prayer.loc(this)
+        applyLocation(if (hasSaved) saved else null, getString(if (hasSaved) R.string.source_saved else R.string.source_fallback))
+        val needFetch = { force || Prayer.isStale(this) || timesCache.isEmpty() }
         val hasFine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val hasCoarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!hasFine && !hasCoarse) { // pilihan "Approximate" Android 12+ memberi COARSE saja; itu tetap lokasi yang usable
-            if (Prayer.load(this).isNotEmpty()) { val p = Prayer.loc(this); lat = p.first; lon = p.second; use(p) } else use(null)
-            fetch(); return
+            if (needFetch()) fetch()
+            return
         }
         try {
             val lm = getSystemService(LocationManager::class.java)
             val provider = if (hasFine) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER // GPS wajib FINE
             if (Build.VERSION.SDK_INT >= 30) { // lokasi terkini, bukan last-known berumur jam-jaman
-                fetch() // jangan tunggu GPS (bisa 30 dtk+): jadwal dari lokasi tersimpan dulu, callback memicu refetch
+                if (needFetch()) fetch() // jangan tunggu GPS (bisa 30 dtk+): jadwal dari lokasi tersimpan dulu, callback memicu refetch
                 lm.getCurrentLocation(provider, null, mainExecutor) { loc ->
-                    use(loc?.let { it.latitude to it.longitude })
-                    if (fetching) dirtyLoc = true else fetch()
+                    if (loc != null) {
+                        applyLocation(loc.latitude to loc.longitude, getString(R.string.source_gps))
+                        if (fetching) dirtyLoc = true else if (needFetch() || saved != (loc.latitude to loc.longitude)) fetch()
+                    } else {
+                        applyLocation(if (hasSaved) saved else null, getString(if (hasSaved) R.string.source_saved else R.string.source_fallback))
+                        if (needFetch()) fetch()
+                    }
                 }
-            }
-            else {
+            } else {
                 val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                use(loc?.let { it.latitude to it.longitude }); fetch()
+                if (loc != null) applyLocation(loc.latitude to loc.longitude, getString(R.string.source_gps))
+                if (needFetch() || (loc != null && saved != (loc.latitude to loc.longitude))) fetch()
             }
-        } catch (_: SecurityException) { use(null); fetch() }
+        } catch (_: SecurityException) {
+            applyLocation(if (hasSaved) saved else null, getString(if (hasSaved) R.string.source_saved else R.string.source_fallback))
+            if (needFetch()) fetch()
+        }
     }
 
     override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(req, perms, grants)
-        if (req == 1) locate() // izin baru tiba setelah onCreate; tanpa ini run pertama selalu fallback
+        // Izin baru tiba setelah onCreate: selalu locate() (tanpa izin lokasi ia pakai lokasi tersimpan/fallback dan tetap fetch).
+        if (req != 1) return
+        locate()
+    }
+
+    /** Satu tempat untuk teks status + aksi ketuk (coba lagi / izin notif / izin exact alarm). */
+    private fun updateStatus(ok: Boolean) {
+        lastFetchOk = ok
+        val notifOff = Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        val exactOff = Build.VERSION.SDK_INT >= 31 &&
+            !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        val failed = !ok && timesCache.isEmpty()
+        status.text = getString(when {
+            failed -> R.string.status_failed
+            notifOff && exactOff -> R.string.status_both_off
+            notifOff -> R.string.status_notif_off
+            exactOff -> R.string.status_exact_off
+            !ok -> R.string.status_offline
+            else -> R.string.status_ok
+        })
+        val action: (() -> Unit)? = when {
+            failed -> { { status.text = getString(R.string.status_loading); fetch() } }
+            exactOff -> { { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)) } }
+            notifOff -> { { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) } }
+            else -> null
+        }
+        if (action != null) {
+            status.setOnClickListener { action() }
+            status.isClickable = true
+        } else {
+            status.setOnClickListener(null)
+            status.isClickable = false
+        }
     }
 
     private fun fetch() {
         if (fetching || isFinishing) return // cegah spam tap = thread network ganda
         fetching = true; lastFetchAt = System.currentTimeMillis()
+        fetchAttempted = true
         val ctx = applicationContext
         Prayer.fetchFresh(ctx, lat, lon) { ok ->
             runOnUiThread {
@@ -646,22 +775,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if (dirtyLoc) { dirtyLoc = false; fetch(); return@runOnUiThread }
                 timesCache = Prayer.load(ctx)
                 if (timesCache.isNotEmpty()) render(timesCache)
-                val notifOff = Build.VERSION.SDK_INT >= 33 &&
-                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                val exactOff = Build.VERSION.SDK_INT >= 31 &&
-                    !getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
-                status.text = when {
-                    !ok && timesCache.isEmpty() -> "Gagal memuat (perlu internet)."
-                    notifOff -> "Jadwal tampil, tapi notifikasi azan belum diizinkan."
-                    exactOff -> "Azan mungkin molor — ketuk untuk aktifkan izin alarm exact."
-                    !ok -> "Offline — menampilkan jadwal terakhir."
-                    else -> "Jadwal terpasang · azan akan dinotifikasikan"
-                }
-                // Sekali ditolak, flag askedExact membuat app tak pernah menanyakan lagi; status yang bisa diketuk adalah jalan pulangnya.
-                status.setOnClickListener(if (exactOff) {
-                    { startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)) }
-                } else null)
-                status.isClickable = exactOff
+                updateStatus(ok)
             }
         }
     }
@@ -673,12 +787,12 @@ class MainActivity : Activity(), SensorEventListener {
         if (avail.isEmpty()) return
         list.visibility = View.VISIBLE
         val next = avail.firstOrNull { Prayer.at(times[it]!!) > nowMs } ?: avail.first()
-        val hasFuture = avail.any { Prayer.at(times[it]!!) > nowMs }
         list.removeAllViews()
         avail.forEach { name ->
             val time = times[name]!!
             val isNext = name == next
-            val past = !isNext && hasFuture && Prayer.at(time) < nowMs
+            // Semua waktu lewat = next adalah Subuh besok; baris lain yang jamnya sudah lewat tetap diredupkan.
+            val past = !isNext && Prayer.at(time) < nowMs
             val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding((18 * d).toInt(), (15 * d).toInt(), (18 * d).toInt(), (15 * d).toInt())
@@ -706,10 +820,11 @@ class MainActivity : Activity(), SensorEventListener {
         val times = timesCache; if (times.isEmpty()) return
         val nowMs = System.currentTimeMillis()
         val (name, atMs, tomorrow) = Prayer.nextPrayer(times, nowMs) ?: return
-        heroName.text = "SHOLAT BERIKUTNYA · ${Prayer.label(name).uppercase()}"
+        heroName.text = getString(R.string.hero_next, Prayer.label(name).uppercase())
         heroTime.text = Prayer.normalize(times[name] ?: "")
         val diff = atMs - nowMs
-        heroCount.text = "dalam %d:%02d:%02d lagi%s".format(diff / 3600000, (diff / 60000) % 60, (diff / 1000) % 60, if (tomorrow) " (besok)" else "")
+        heroCount.text = getString(R.string.hero_countdown, diff / 3600000, (diff / 60000) % 60, (diff / 1000) % 60,
+            if (tomorrow) getString(R.string.countdown_tomorrow) else "")
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -717,7 +832,18 @@ class MainActivity : Activity(), SensorEventListener {
         if (e.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) magnet = e.values.clone()
         val a = accel ?: return; val m = magnet ?: return
         if (!SensorManager.getRotationMatrix(rotMatrix, null, a, m)) return
-        val raw = (Math.toDegrees(SensorManager.getOrientation(rotMatrix, orientValues)[0].toDouble()) + 360) % 360
+        // Layar diputar (landscape) = sumbu sensor ikut diputar; tanpa remap azimuth meleset ~90°.
+        val axisX: Int; val axisY: Int
+        when (displayRotation()) {
+            android.view.Surface.ROTATION_90 -> { axisX = SensorManager.AXIS_Y; axisY = SensorManager.AXIS_MINUS_X }
+            android.view.Surface.ROTATION_180 -> { axisX = SensorManager.AXIS_MINUS_X; axisY = SensorManager.AXIS_MINUS_Y }
+            android.view.Surface.ROTATION_270 -> { axisX = SensorManager.AXIS_MINUS_Y; axisY = SensorManager.AXIS_X }
+            else -> { axisX = SensorManager.AXIS_X; axisY = SensorManager.AXIS_Y }
+        }
+        if (!SensorManager.remapCoordinateSystem(rotMatrix, axisX, axisY, remapMatrix)) return
+        val magnetic = (Math.toDegrees(SensorManager.getOrientation(remapMatrix, orientValues)[0].toDouble()) + 360) % 360
+        // Kompas HP mengukur utara magnetik; qibla dihitung dari utara sejati -> tambah deklinasi lokasi.
+        val raw = (magnetic + declination + 360) % 360
         val prev = smoothAzimuth
         val rad = Math.toRadians(raw)
         val sm = if (prev == null) raw else {
@@ -729,14 +855,23 @@ class MainActivity : Activity(), SensorEventListener {
         val ad = abs(delta).roundToInt()
         compass.azimuthDeg = sm.toFloat(); compass.qiblaDeg = qibla.toFloat()
         compass.aligned = ad < 4 && !compassBad; compass.invalidate()
+        val side = getString(if (delta > 0) R.string.dir_kanan else R.string.dir_kiri)
         val hint = when {
-            compassBad -> "Kompas tidak akurat — jauhkan HP dari magnet/logam"
-            ad < 4 -> "Pas — kamu sudah menghadap kiblat"
-            ad < 12 -> "Hampir pas · ${if (delta > 0) "kanan" else "kiri"} $ad° lagi"
-            else -> "Putar ke ${if (delta > 0) "kanan" else "kiri"} $ad°"
+            compassBad -> getString(R.string.hint_compass_bad)
+            ad < 4 -> getString(R.string.hint_aligned)
+            ad < 12 -> getString(R.string.hint_near, side, ad)
+            else -> getString(R.string.hint_turn, side, ad)
         }
         if (hint != lastHint) { lastHint = hint; qiblaHint.text = hint } // sensor ~50Hz; teks hanya berubah bila derajat berubah
     }
+
+    private fun displayRotation(): Int =
+        if (Build.VERSION.SDK_INT >= 30) display?.rotation ?: android.view.Surface.ROTATION_0
+        else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.rotation
+        }
+
     override fun onAccuracyChanged(s: Sensor?, a: Int) {
         compassBad = a == SensorManager.SENSOR_STATUS_UNRELIABLE || a == SensorManager.SENSOR_STATUS_NO_CONTACT
     }
@@ -746,16 +881,16 @@ class MainActivity : Activity(), SensorEventListener {
 class CrescentView(ctx: android.content.Context) : View(ctx) {
     private val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6EE7B7") }
     private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#065F46") }
+    private val star = Path() // dipakai ulang tiap frame: tanpa alokasi di onDraw
     override fun onDraw(c: Canvas) {
         val cx = width / 2f; val cy = height / 2f; val r = height * 0.42f
         c.drawCircle(cx, cy, r, goldPaint)
         c.drawCircle(cx + r * 0.45f, cy - r * 0.25f, r * 0.82f, cutPaint)
         // Bintang empat sudut kecil di ujung bulan.
         val sx = cx + r * 0.95f; val sy = cy - r * 0.85f; val s = r * 0.20f
-        val star = Path().apply {
-            moveTo(sx, sy - s); quadTo(sx, sy, sx + s, sy); quadTo(sx, sy, sx, sy + s)
-            quadTo(sx, sy, sx - s, sy); quadTo(sx, sy, sx, sy - s); close()
-        }
+        star.reset()
+        star.moveTo(sx, sy - s); star.quadTo(sx, sy, sx + s, sy); star.quadTo(sx, sy, sx, sy + s)
+        star.quadTo(sx, sy, sx - s, sy); star.quadTo(sx, sy, sx, sy - s); star.close()
         c.drawPath(star, goldPaint)
     }
 }
@@ -763,29 +898,40 @@ class CrescentView(ctx: android.content.Context) : View(ctx) {
 /** Dial kompas: ring emas, tick 15°, label arah mata angin berputar mengikuti azimuth, penanda Ka'bah di bearing kiblat. */
 class CompassView(ctx: android.content.Context) : View(ctx) {
     var azimuthDeg = 0f; var qiblaDeg = 295f; var aligned = false
+    private val d = ctx.resources.displayMetrics.density
     private val displayTf = ctx.resources.getFont(R.font.manrope_medium)
-    private fun p(color: Int, stroke: Float = 0f) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = color; if (stroke > 0f) { style = Paint.Style.STROKE; strokeWidth = stroke }
-        textAlign = Paint.Align.CENTER
+    // Semua Paint/Path dibuat sekali; onDraw jalan ~50Hz jadi tidak boleh alokasi (lint DrawAllocation).
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
+    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * d; color = Color.parseColor("#C3CAD2") }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#6B7280"); textAlign = Paint.Align.CENTER; textSize = 13f * d; typeface = displayTf
     }
+    private val kaabaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#111827") }
+    private val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBBF24") }
+    private val triPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tri = Path()
+    private val gold = Color.parseColor("#047857")
+    private val muted = Color.parseColor("#6B7280")
+    private val ringIdle = Color.parseColor("#D1D5DB")
+    private val dirs = arrayOf("U", "T", "S", "B")
+
     override fun onDraw(c: Canvas) {
-        val d = resources.displayMetrics.density
         val cx = width / 2f; val cy = height / 2f; val r = min(width, height) / 2f - 10 * d
-        val gold = Color.parseColor("#047857"); val muted = Color.parseColor("#6B7280")
-        c.drawCircle(cx, cy, r, p(Color.WHITE))
-        c.drawCircle(cx, cy, r, p(if (aligned) gold else Color.parseColor("#D1D5DB"), 1.5f * d))
+        c.drawCircle(cx, cy, r, fillPaint)
+        ringPaint.color = if (aligned) gold else ringIdle
+        c.drawCircle(cx, cy, r, ringPaint)
         val ringColor = if (aligned) gold else muted
         c.save(); c.rotate(-azimuthDeg, cx, cy)
-        val tickPaint = p(Color.parseColor("#C3CAD2"), 1 * d)
-        val labelPaint = p(Color.parseColor("#6B7280")).apply { textSize = 13 * d; typeface = displayTf }
         for (deg in 0 until 360 step 15) {
             val rad = Math.toRadians(deg.toDouble()); val long = deg % 90 == 0
             val r1 = r - (if (long) 16 * d else 10 * d)
             c.drawLine(cx + (sin(rad) * r1).toFloat(), cy - (cos(rad) * r1).toFloat(),
                 cx + (sin(rad) * r).toFloat(), cy - (cos(rad) * r).toFloat(), tickPaint)
         }
-        listOf("U" to 0, "T" to 90, "S" to 180, "B" to 270).forEach { (label, deg) ->
-            val rad = Math.toRadians(deg.toDouble()); val rl = r - 26 * d
+        dirs.forEachIndexed { i, label ->
+            val rad = Math.toRadians((i * 90).toDouble()); val rl = r - 26 * d
             c.drawText(label, cx + (sin(rad) * rl).toFloat(), cy - (cos(rad) * rl).toFloat() + 4 * d, labelPaint)
         }
         // Penanda Ka'bah pada bearing kiblat (di koordinat dial yang berputar).
@@ -793,15 +939,16 @@ class CompassView(ctx: android.content.Context) : View(ctx) {
         val qx = cx + (sin(q) * rq).toFloat(); val qy = cy - (cos(q) * rq).toFloat()
         c.save(); c.translate(qx, qy); c.rotate(qiblaDeg)
         val s = 11 * d
-        c.drawRoundRect(-s, -s, s, s, 3 * d, 3 * d, p(Color.parseColor("#111827")))
-        c.drawRect(-s, -s * 0.55f, s, -s * 0.1f, p(Color.parseColor("#FBBF24")))
+        c.drawRoundRect(-s, -s, s, s, 3 * d, 3 * d, kaabaPaint)
+        c.drawRect(-s, -s * 0.55f, s, -s * 0.1f, bandPaint)
         c.restore()
         c.restore()
         // Penanda atas tetap: segitiga emas = arah hadap HP sekarang.
-        val tri = Path().apply {
-            moveTo(cx, cy - r - 2 * d); lineTo(cx - 7 * d, cy - r - 14 * d); lineTo(cx + 7 * d, cy - r - 14 * d); close()
-        }
-        c.drawPath(tri, p(ringColor))
-        c.drawCircle(cx, cy, 5 * d, p(ringColor))
+        tri.reset()
+        tri.moveTo(cx, cy - r - 2 * d); tri.lineTo(cx - 7 * d, cy - r - 14 * d); tri.lineTo(cx + 7 * d, cy - r - 14 * d); tri.close()
+        triPaint.color = ringColor
+        c.drawPath(tri, triPaint)
+        dotPaint.color = ringColor
+        c.drawCircle(cx, cy, 5 * d, dotPaint)
     }
 }

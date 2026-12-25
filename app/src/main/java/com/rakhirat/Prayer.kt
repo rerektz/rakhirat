@@ -26,10 +26,15 @@ object Prayer {
     private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("rakhirat", 0)
 
-    /** Tanggal jadwal dari API ("24 Dec 2024" -> "2024-12-24"); null bila format tak dikenal. */
+    /** Tanggal jadwal dari API ("25-12-2026" atau "24 Dec 2024") -> "2026-12-25"; null bila format tak dikenal. */
     fun apiDate(readable: String): String? {
-        val parsed = try { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).parse(readable.trim()) } catch (_: Exception) { null }
-        return parsed?.let { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(it) }
+        val s = readable.trim()
+        val out = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        for (fmt in listOf("dd-MM-yyyy" to Locale.US, "dd MMM yyyy" to Locale.ENGLISH)) {
+            val parsed = try { SimpleDateFormat(fmt.first, fmt.second).parse(s) } catch (_: Exception) { null }
+            if (parsed != null) return out.format(parsed)
+        }
+        return null
     }
 
     fun save(ctx: Context, times: Map<String, String>, date: String = today()) {
@@ -70,11 +75,19 @@ object Prayer {
     }
 
     private val fetchInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val waiters = java.util.concurrent.CopyOnWriteArrayList<(Boolean) -> Unit>()
 
     /** Ambil jadwal segar dari Aladhan (method 20 = Kemenag RI), simpan + jadwalkan. Callback di thread pemanggil network.
-     *  Single-flight di level Prayer: fetch dari AzanReceiver dan MainActivity tidak boleh balapan menimpa prefs yang sama. */
+     *  Single-flight di level Prayer: fetch dari AzanReceiver dan MainActivity tidak boleh balapan menimpa prefs yang sama;
+     *  pemanggil yang datang saat fetch berjalan ikut menunggu hasil yang sama, bukan langsung diberi false. */
     fun fetchFresh(ctx: Context, lat: Double, lon: Double, done: (Boolean) -> Unit) {
-        if (!fetchInFlight.compareAndSet(false, true)) { done(false); return }
+        // Tambah waiter + klaim slot fetch harus atomik: kalau tidak, callback bisa dipanggil dua kali
+        // (thread A selesai, thread B mulai fetch baru, lalu B ikut di-drain A) atau tak pernah dipanggil.
+        val start = synchronized(waiters) {
+            waiters.add(done)
+            fetchInFlight.compareAndSet(false, true)
+        }
+        if (!start) return
         Thread {
             var ok = false
             var conn: HttpURLConnection? = null
@@ -82,7 +95,8 @@ object Prayer {
                 val ts = System.currentTimeMillis() / 1000
                 conn = (URL("https://api.aladhan.com/v1/timings/$ts?latitude=$lat&longitude=$lon&method=20")
                     .openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 10000; readTimeout = 10000
+                    // Broadcast receiver cuma dapat ~10 detik; batas pendek supaya goAsync().finish() selalu sempat.
+                    connectTimeout = 4000; readTimeout = 4000
                 }
                 if (conn.responseCode == 200) {
                     val data = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONObject("data")
@@ -95,14 +109,23 @@ object Prayer {
                 }
             } catch (_: Exception) { /* offline: pakai cache lama */ } finally { conn?.disconnect() }
             try { scheduleAll(ctx) } catch (_: Exception) { /* alarm exact bisa ditolak OS; jadwal lama tetap ada */ }
-            fetchInFlight.set(false) // lepas sebelum callback supaya refetch (dirtyLoc) bisa mulai
-            done(ok) // selalu panggil: AzanReceiver.waiting goAsync().finish() menunggu ini
+            // Lepas slot + salin waiter di bawah lock yang sama: tak ada callback yang dobel atau tertinggal.
+            val callbacks = synchronized(waiters) {
+                fetchInFlight.set(false)
+                waiters.toList().also { waiters.clear() }
+            }
+            callbacks.forEach { it(ok) } // selalu panggil: AzanReceiver.waiting goAsync().finish() menunggu ini
         }.start()
     }
 
     fun scheduleAll(ctx: Context) {
-        val times = load(ctx); if (times.isEmpty()) return
         ensureChannel(ctx)
+        val times = load(ctx)
+        if (times.isEmpty()) {
+            // Belum ada jadwal (install pertama offline): pengingat ayat tetap harus terjadwal.
+            if (prefs(ctx).getLong("ayatAt", 0L) <= System.currentTimeMillis()) scheduleAyat(ctx, false)
+            return
+        }
         val am = ctx.getSystemService(AlarmManager::class.java)
         alarmNames.forEachIndexed { i, name ->
             val t = times[name] ?: return@forEachIndexed
@@ -143,13 +166,13 @@ object Prayer {
     }
 
     fun ensureChannel(ctx: Context) {
-        val ch = NotificationChannel("azan", "Pengingat Azan", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Diberitahukan saat waktu sholat tiba"
+        val ch = NotificationChannel("azan", ctx.getString(R.string.notif_channel_azan), NotificationManager.IMPORTANCE_HIGH).apply {
+            description = ctx.getString(R.string.notif_channel_azan_desc)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC // isi terlihat di lockscreen, bukan cuma "1 notifikasi"
             enableVibration(true); vibrationPattern = longArrayOf(0, 200, 100, 200)
         }
-        val ayat = NotificationChannel("ayat", "Ayat Harian", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Satu ayat pilihan tiap hari, jam acak"
+        val ayat = NotificationChannel("ayat", ctx.getString(R.string.notif_channel_ayat), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = ctx.getString(R.string.notif_channel_ayat_desc)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         }
         ctx.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(ch, ayat))
