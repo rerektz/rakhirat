@@ -1,11 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Symmetric beaded tasbih ring + imam bead + tassel -->
+    <path android:fillColor="#FFFFFF" android:pathData="M12,3 m-1.45,0 a1.45,1.45 0 1,0 2.9,0 a1.45,1.45 0 1,0 -2.9,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M16.24,4.76 m-1.45,0 a1.45,1.45 0 1,0 2.9,0 a1.45,1.45 0 1,0 -2.9,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M18,9 m-1.45,0 a1.45,1.45 0 1,0 2.9,0 a1.45,1.45 0 1,0 -2.9,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M16.24,13.24 m-1.45,0 a1.45,1.45 0 1,0 2.9,0 a1.45,1.45 0 1,0 -2.9,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M12,15 m-1.75,0 a1.75,1.75 0 1,0 3.5,0 a1.75,1.75 0 1,0 -3.5,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M7.76,13.24 m-1.45,0 a1.45,1.45 0 1,0 2.9,0 a1.45,1.45 0 1,0 -2.9,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M6,9 m-1.45,0 a1.45,1.45 0 1,0 2.9,0 a1.45,1.45 0 1,0 -2.9,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M7.76,4.76 m-1.45,0 a1.45,1.45 0 1,0 2.9,0 a1.45,1.45 0 1,0 -2.9,0" />
     <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.7" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M5,12a7,7 0,1 1,14 0a7,7 0,1 1,-14 0z" />
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M8.2,12a2,2 0,1 0,4 0a2,2 0,1 0,-4 0z" />
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M12,8.3a1.1,1.1 0,1 0,2.2 0a1.1,1.1 0,1 0,-2.2 0zM12,14.6a1.1,1.1 0,1 0,2.2 0a1.1,1.1 0,1 0,-2.2 0z" />
+        android:strokeWidth="1.75" android:strokeLineCap="round"
+        android:pathData="M12,16.8 L12,19.4 M12,19.4 L10.3,21.5 M12,19.4 L13.7,21.5" />
 </vector>

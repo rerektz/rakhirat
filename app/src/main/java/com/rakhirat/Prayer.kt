@@ -147,7 +147,7 @@ object Prayer {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
             }
         }
-        // Pengingat ayat harian: satu alarm/hari, jam acak (05:00–21:00) supaya tidak terasa robotik.
+        // Pengingat ayat harian: satu alarm/hari, jam wajar (08:00–20:00) supaya tenang & tak mengganggu waktu istirahat.
         if (prefs(ctx).getLong("ayatAt", 0L) <= System.currentTimeMillis()) scheduleAyat(ctx, false)
     }
 
@@ -156,7 +156,7 @@ object Prayer {
         if (!prefs(ctx).getBoolean("ayatNotif", true)) return // dimatikan user di Pengaturan
         val am = ctx.getSystemService(AlarmManager::class.java)
         val now = System.currentTimeMillis()
-        val mins = 300 + kotlin.random.Random.nextInt(0, 16 * 60)
+        val mins = 480 + kotlin.random.Random.nextInt(0, 12 * 60)
         val c = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, mins / 60); set(Calendar.MINUTE, mins % 60)
             set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
@@ -184,7 +184,7 @@ object Prayer {
         val ch = NotificationChannel("azan", ctx.getString(R.string.notif_channel_azan), NotificationManager.IMPORTANCE_HIGH).apply {
             description = ctx.getString(R.string.notif_channel_azan_desc)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC // isi terlihat di lockscreen, bukan cuma "1 notifikasi"
-            enableVibration(true); vibrationPattern = longArrayOf(0, 200, 100, 200)
+            enableVibration(true); vibrationPattern = longArrayOf(0, 120, 140, 120)
         }
         val ayat = NotificationChannel("ayat", ctx.getString(R.string.notif_channel_ayat), NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = ctx.getString(R.string.notif_channel_ayat_desc)

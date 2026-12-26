@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Latar transparan: hanya glyph R yang digambar launcher; pewarnaan mengikuti tema icon HP,
-         sama seperti RMusic. Background hijau kemarin salah premis — hijaunya dari dynamic color HP. -->
-    <background android:drawable="@android:color/transparent" />
+    <background android:drawable="@drawable/icon_bg" />
     <foreground android:drawable="@drawable/icon_fg" />
-    <monochrome android:drawable="@drawable/icon_fg" />
+    <monochrome android:drawable="@drawable/icon_mono" />
 </adaptive-icon>

@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">RAkhirat</string>
     <string name="wordmark">Akhirat</string>
-    <string name="cd_logo">Logo RCanvas</string>
+    <string name="cd_logo">Logo RAkhirat</string>
     <string name="cd_compass">Kompas kiblat</string>
     <string name="cd_refresh">Perbarui lokasi dan jadwal</string>
 
@@ -36,6 +36,12 @@
     <string name="tasbih_target">Target %1$d</string>
     <string name="tasbih_reset">Reset</string>
     <string name="tasbih_tap">Ketuk untuk berdzikir</string>
+    <string name="dhikr_subhanallah">سُبْحَانَ اللَّهِ</string>
+    <string name="dhikr_alhamdulillah">الْحَمْدُ لِلَّهِ</string>
+    <string name="dhikr_allahuakbar">اللَّهُ أَكْبَرُ</string>
+    <string name="dhikr_latin_1">Subhanallah</string>
+    <string name="dhikr_latin_2">Alhamdulillah</string>
+    <string name="dhikr_latin_3">Allahu Akbar</string>
     <string name="date_header">%1$s\n%2$s</string>
     <string name="status_failed">Gagal memuat (perlu internet) — ketuk untuk coba lagi.</string>
     <string name="status_notif_off">Jadwal tampil, tapi notifikasi azan belum diizinkan — ketuk untuk atur.</string>
@@ -44,7 +50,7 @@
     <string name="status_offline">Offline — menampilkan jadwal terakhir.</string>
     <string name="status_ok">Jadwal terpasang · azan akan dinotifikasikan</string>
     <string name="hero_next">SHOLAT BERIKUTNYA · %1$s</string>
-    <string name="hero_countdown">dalam %1$d:%2$02d:%3$02d lagi%4$s</string>
+    <string name="hero_countdown">%1$d:%2$02d:%3$02d lagi%4$s</string>
     <string name="countdown_tomorrow"> (besok)</string>
     <string name="dir_kanan">kanan</string>
     <string name="dir_kiri">kiri</string>
@@ -60,9 +66,16 @@
     <string name="nav_kalender">Kalender</string>
     <string name="nav_tasbih">Tasbih</string>
 
-    <string name="notif_body">Saatnya menunaikan sholat.</string>
-    <string name="notif_title_time">%1$s · %2$s</string>
+    <string name="notif_body">Hayya \u2019alas shalah — sejenak tenangkan hati.</string>
+    <string name="notif_body_fajr">Ash-shalatu khairum minan naum — awali hari dengan sujud.</string>
+    <string name="notif_body_maghrib">Matahari terbenam — mari sambut malam dengan sholat.</string>
+    <string name="notif_body_isha">Tutup hari dengan ketenangan sholat Isya.</string>
+    <string name="notif_title_plain">Telah masuk waktu %1$s</string>
+    <string name="notif_title_time">Waktu %1$s · %2$s</string>
     <string name="notif_next">Berikutnya %1$s %2$s</string>
+    <string name="notif_action_open">Lihat Jadwal</string>
+    <string name="notif_ayat_title">Ayat Hari Ini · %1$s</string>
+    <string name="notif_ayat_sub">Renungan harian</string>
     <string name="update_title">Versi %1$s tersedia</string>
     <string name="update_msg">Unduh dan pasang versi terbaru Akhirat?</string>
     <string name="update_download">Unduh</string>

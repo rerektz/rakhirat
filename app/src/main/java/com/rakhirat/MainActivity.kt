@@ -5,11 +5,14 @@ import android.app.Activity
 import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -38,22 +41,25 @@ import java.util.Locale
 import kotlin.math.*
 
 class MainActivity : Activity(), SensorEventListener {
-    // Gaya A Bersih Hijau (pilihan user): putih + zamrud #047857, Manrope semua — tanpa serif, tanpa emas.
-    // Mode gelap memakai padanan zamrud yang sama (permukaan #16211B, aksen terang #34D399) — bukan tema terpisah.
+    // Tema Emerald + Warm Gold: tenang, islami, kontras tinggi di mode terang maupun gelap.
     private val dark by lazy {
         (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
     }
-    private val ink by lazy { Color.parseColor(if (dark) "#F3F4F6" else "#111827") }
-    private val sub by lazy { Color.parseColor(if (dark) "#9CA3AF" else "#6B7280") }
-    private val gold by lazy { Color.parseColor(if (dark) "#34D399" else "#047857") }
-    private val cardColor by lazy { Color.parseColor(if (dark) "#16211B" else "#FFFFFF") }
-    private val borderColor by lazy { Color.parseColor(if (dark) "#26392E" else "#EEF2F0") }
-    private val tintColor by lazy { Color.parseColor(if (dark) "#0C3325" else "#ECFDF5") }
-    private val dotEmpty by lazy { Color.parseColor(if (dark) "#1E4633" else "#D1FAE5") }
-    private val bgTop by lazy { Color.parseColor(if (dark) "#0B120E" else "#FFFFFF") }
-    private val bgBottom by lazy { Color.parseColor(if (dark) "#08100C" else "#F7FAF9") }
-    private val heroGold = Color.parseColor("#6EE7B7"); private val heroInk = Color.parseColor("#FFFFFF")
+    private val ink by lazy { Color.parseColor(if (dark) "#F2F0E8" else "#14211B") }
+    private val sub by lazy { Color.parseColor(if (dark) "#96A59D" else "#5E6B64") }
+    private val gold by lazy { Color.parseColor(if (dark) "#DFC07D" else "#0A4A38") }
+    private val primaryFill by lazy { Color.parseColor(if (dark) "#135C47" else "#0A4A38") }
+    private val cardColor by lazy { Color.parseColor(if (dark) "#12201B" else "#FFFFFF") }
+    private val borderColor by lazy { Color.parseColor(if (dark) "#22362D" else "#E6E2D6") }
+    private val tintColor by lazy { Color.parseColor(if (dark) "#153328" else "#EAF2EE") }
+    private val dotEmpty by lazy { Color.parseColor(if (dark) "#213B30" else "#D9E4DE") }
+    private val bgTop by lazy { Color.parseColor(if (dark) "#0A1411" else "#F8F7F2") }
+    private val bgBottom by lazy { Color.parseColor(if (dark) "#070E0B" else "#F1EFE6") }
+    private val heroGold = Color.parseColor("#DFC07D"); private val heroInk = Color.parseColor("#F7F3E8")
+    private val rippleLight = Color.parseColor("#2A0A4A38")
+    private val rippleDark = Color.parseColor("#33DFC07D")
+    private val rippleOnPrimary = Color.parseColor("#33FFFFFF")
 
     private lateinit var list: LinearLayout
     private lateinit var heroName: TextView; private lateinit var heroTime: TextView
@@ -82,9 +88,11 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var kalHijri: TextView; private lateinit var kalMasehi: TextView; private lateinit var kalEvent: TextView
     private lateinit var kalGrid: LinearLayout; private lateinit var kalPrev: TextView; private lateinit var kalNext: TextView
     private var kalYear = Hijri.hariIni().tahun; private var kalMonth = Hijri.hariIni().bulan
-    private lateinit var tasbihCount: TextView; private lateinit var tasbihTarget: TextView; private lateinit var tasbihDots: LinearLayout
+    private lateinit var tasbihCount: TextView; private lateinit var tasbihTarget: TextView
+    private lateinit var tasbihRing: TasbihRingView; private lateinit var tasbihDhikrArab: TextView
     private lateinit var tasbihP33: TextView; private lateinit var tasbihP99: TextView
-    private var tasbihN = 0; private var tasbihTargetN = 33
+    private val tasbihDhikrPills = ArrayList<TextView>()
+    private var tasbihN = 0; private var tasbihTargetN = 33; private var tasbihDhikr = 0
     private var showKiblat = false; private var resumed = false
     private var currentPage = 0
     private lateinit var scrollView: ScrollView; private lateinit var navBar: LinearLayout
@@ -114,6 +122,8 @@ class MainActivity : Activity(), SensorEventListener {
         val d = resources.displayMetrics.density
         return GradientDrawable().apply { setColor(color); cornerRadius = radiusDp * d }
     }
+    private fun ripple(content: GradientDrawable, radiusDp: Float, color: Int = if (dark) rippleDark else rippleLight) =
+        RippleDrawable(ColorStateList.valueOf(color), content, box(Color.WHITE, radiusDp))
     // Font lokal (res/font): Manrope body. Bold = file Manrope-Bold asli, bukan faux-bold Roboto.
     private val tfRegular by lazy { resources.getFont(R.font.manrope_regular) }
     private val tfMedium by lazy { resources.getFont(R.font.manrope_medium) }
@@ -145,6 +155,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun navItem(icon: ImageView, label: TextView, onClick: () -> Unit) =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true
+            foreground = ripple(box(Color.TRANSPARENT, 18f), 18f)
             setOnClickListener { onClick() }
             addView(icon); addView(label)
         }
@@ -152,14 +163,19 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Pulihkan state sebelum view dibangun supaya nilai awal widget sudah benar.
+        val initPrefs = getSharedPreferences("rakhirat", 0)
+        tasbihN = initPrefs.getInt("tasbihN", 0)
+        tasbihTargetN = initPrefs.getInt("tasbihTargetN", 33).let { if (it == 99) 99 else 33 }
+        tasbihDhikr = initPrefs.getInt("tasbihDhikr", 0).coerceIn(0, 2)
         savedInstanceState?.let {
             currentPage = it.getInt("page", 0)
             ayatIdx = it.getInt("ayatIdx", ayatIdx)
-            tasbihN = it.getInt("tasbihN", 0)
-            tasbihTargetN = it.getInt("tasbihTargetN", 33)
+            tasbihN = it.getInt("tasbihN", tasbihN)
+            tasbihTargetN = it.getInt("tasbihTargetN", tasbihTargetN)
             kalYear = it.getInt("kalYear", kalYear)
             kalMonth = it.getInt("kalMonth", kalMonth)
         }
+        intent?.getIntExtra("openPage", -1)?.takeIf { it in 0..5 }?.let { currentPage = it }
         // Minta izin yang belum ada saja; jangan tanya ulang tiap cold start.
         val missing = ArrayList<String>()
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
@@ -177,21 +193,21 @@ class MainActivity : Activity(), SensorEventListener {
 
         val d = resources.displayMetrics.density; val pad = (20 * d).toInt()
         // Skala modular 12 / 16 / 18 / 24 / display: label mikro 12 letterspaced, isi 16, penekanan 18, wordmark 24, jam 72.
-        heroName = tv(12, heroGold).apply { gravity = Gravity.CENTER; letterSpacing = 0.28f; typeface = tfMedium; text = getString(R.string.hero_loading) }
+        heroName = tv(12, heroGold).apply { gravity = Gravity.CENTER; letterSpacing = 0.24f; typeface = tfMedium; text = getString(R.string.hero_loading) }
         heroTime = tv(68, heroInk).apply { gravity = Gravity.CENTER; typeface = tfDisplay; includeFontPadding = false; setLineSpacing(0f, 0.95f); text = getString(R.string.time_placeholder) }
-        heroCount = tv(15, Color.parseColor("#D1FAE5")).apply { gravity = Gravity.CENTER; typeface = tfRegular }
-        status = tv(12, Color.parseColor("#6EE7B7")).apply { gravity = Gravity.CENTER; text = getString(R.string.status_loading) }
+        heroCount = tv(15, Color.parseColor("#E6E1D3")).apply { gravity = Gravity.CENTER; typeface = tfMedium }
+        status = tv(12, Color.parseColor("#B9CFC4")).apply { gravity = Gravity.CENTER; text = getString(R.string.status_loading) }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
 
-        // Hero = satu-satunya blok gelap: segmen langsung terbaca dari warna, bukan dari border.
+        // Hero = satu-satunya blok gelap: gradien zamrud tenang + garis tepi emas rambut.
         val hero = cardBox().apply {
-            // Minimal: gradien zamrud tenang + satu garis emas rambut; tanpa sheen/frame bertumpuk.
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#065F46"), Color.parseColor("#043C2B"))).apply {
+                intArrayOf(Color.parseColor("#0D5641"), Color.parseColor("#05291E"))).apply {
                 cornerRadius = 28 * d
+                setStroke((1 * d).toInt(), Color.parseColor("#45DFC07D"))
             }
             elevation = 4 * d
-            setPadding((24 * d).toInt(), (22 * d).toInt(), (24 * d).toInt(), (22 * d).toInt())
+            setPadding((24 * d).toInt(), (24 * d).toInt(), (24 * d).toInt(), (22 * d).toInt())
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 addView(CrescentView(this@MainActivity).apply {
@@ -200,19 +216,13 @@ class MainActivity : Activity(), SensorEventListener {
                 addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams((8 * d).toInt(), 1) })
                 addView(heroName.apply { gravity = Gravity.START })
             })
-            gap(this, 4); addView(heroTime.apply { gravity = Gravity.START })
-            gap(this, 14)
-            addView(View(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(-1, (1 * d).toInt())
-                setBackgroundColor(Color.argb(50, 255, 255, 255))
-            })
-            gap(this, 12)
-            // Garis progres tipis menuju sholat berikutnya — sekilas terlihat, tanpa angka tambahan.
+            gap(this, 6); addView(heroTime.apply { gravity = Gravity.START })
+            gap(this, 16)
             heroBar = ThinBar(this@MainActivity).apply {
                 layoutParams = LinearLayout.LayoutParams(-1, (4 * d).toInt())
             }
             addView(heroBar)
-            gap(this, 10)
+            gap(this, 12)
             addView(heroCount.apply { gravity = Gravity.START })
             gap(this, 4)
             addView(status.apply { gravity = Gravity.START })
@@ -236,28 +246,28 @@ class MainActivity : Activity(), SensorEventListener {
         val refresh = Button(this).apply {
             text = getString(R.string.btn_refresh); textSize = 15f; typeface = tfMedium; setAllCaps(false)
             letterSpacing = 0.02f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = 28 * d; setColor(Color.parseColor("#047857")) }
+            setTextColor(Color.parseColor("#F7F3E8"))
+            background = ripple(box(primaryFill, 28f), 28f, rippleOnPrimary)
             stateListAnimator = null
             elevation = 0f
             minimumHeight = (52 * d).toInt(); contentDescription = getString(R.string.cd_refresh)
             setOnClickListener { if (!fetching) { status.text = getString(R.string.status_loading); locate(force = true) } }
         }
 
-        // Ayat hari ini: kartu tenang di bawah tombol, ikut berganti saat tanggal lewat tengah malam.
-        ayatArab = tv(19, ink).apply { gravity = Gravity.END; setLineSpacing(10f, 1.35f); textDirection = View.TEXT_DIRECTION_RTL }
-        ayatArti = tv(13, sub).apply { setLineSpacing(4f, 1.3f) }
+        // Ayat hari ini: kartu tenang di bawah daftar jadwal.
+        ayatArab = tv(21, ink).apply { gravity = Gravity.END; setLineSpacing(12f, 1.45f); textDirection = View.TEXT_DIRECTION_RTL }
+        ayatArti = tv(13, sub).apply { setLineSpacing(4f, 1.35f) }
         ayatSumber = tv(12, gold).apply { typeface = tfMedium }
         val ayatCard = cardBox().apply {
-            addView(tv(12, sub).apply { text = getString(R.string.ayat_today_label); letterSpacing = 0.28f; typeface = tfMedium })
+            addView(tv(12, sub).apply { text = getString(R.string.ayat_today_label); letterSpacing = 0.24f; typeface = tfMedium })
             gap(this, 12); addView(ayatArab); gap(this, 12); addView(ayatArti); gap(this, 8); addView(ayatSumber)
         }
         updateAyat()
 
-        // Dua halaman dalam satu layar: Jadwal (ayat + hero + daftar + tombol) dan Kiblat (dial) — halaman utama jadi pendek.
+        // Urutan utama: Hero sholat berikutnya -> Daftar 6 waktu -> Ayat hari ini -> Perbarui lokasi.
         jadwalPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(ayatCard); gap(this, 16); addView(hero); gap(this, 16); addView(list); gap(this, 20); addView(refresh)
+            addView(hero); gap(this, 16); addView(list); gap(this, 16); addView(ayatCard); gap(this, 18); addView(refresh)
         }
         kiblatPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE; addView(qiblaCard)
@@ -286,13 +296,11 @@ class MainActivity : Activity(), SensorEventListener {
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 addView(ImageView(this@MainActivity).apply {
-                    setImageResource(R.drawable.logo_r); contentDescription = getString(R.string.cd_logo)
-                    adjustViewBounds = true
-                    layoutParams = LinearLayout.LayoutParams((30 * d).toInt(), (25 * d).toInt())
+                    setImageResource(R.drawable.logo_mark); contentDescription = getString(R.string.cd_logo)
+                    layoutParams = LinearLayout.LayoutParams((32 * d).toInt(), (32 * d).toInt())
                 })
                 addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams((10 * d).toInt(), 1) })
-                // Logo sudah huruf R: wordmark cukup "Akhirat" — dibaca utuh jadi RAkhirat tanpa dobel R.
-                addView(tv(24, ink, true).apply { text = getString(R.string.wordmark) })
+                addView(tv(22, ink, true).apply { text = getString(R.string.app_name); letterSpacing = -0.02f })
                 dateTv = tv(11, sub).apply {
                     text = dateText(); letterSpacing = 0.02f; gravity = Gravity.END; setLineSpacing(2f, 1f)
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -490,7 +498,7 @@ class MainActivity : Activity(), SensorEventListener {
         fun rowDesc() = tv(12, sub).apply { setLineSpacing(2f, 1.3f) }
         fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
             this.text = text; textSize = 13f; typeface = tfMedium; setAllCaps(false)
-            gravity = Gravity.CENTER; setTextColor(gold); background = box(tintColor, 22f)
+            gravity = Gravity.CENTER; setTextColor(gold); background = ripple(box(tintColor, 22f), 22f)
             isClickable = true; minimumHeight = (42 * d).toInt(); minimumWidth = (110 * d).toInt()
             setPadding((14 * d).toInt(), 0, (14 * d).toInt(), 0)
             setOnClickListener { onClick() }
@@ -633,7 +641,7 @@ class MainActivity : Activity(), SensorEventListener {
         fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
             this.text = text; textSize = 13f; typeface = tfMedium; setAllCaps(false)
             gravity = Gravity.CENTER; setTextColor(gold)
-            background = GradientDrawable().apply { cornerRadius = 24 * d; setColor(tintColor) }
+            background = ripple(box(tintColor, 24f), 24f)
             isClickable = true; minimumHeight = (46 * d).toInt()
             setOnClickListener { onClick() }
         }
@@ -662,7 +670,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         fun arrow(text: String, onClick: () -> Unit) = tv(20, gold).apply {
             this.text = text; gravity = Gravity.CENTER; typeface = tfMedium
-            background = box(tintColor, 22f)
+            background = ripple(box(tintColor, 22f), 22f)
             isClickable = true; minimumWidth = (44 * d).toInt(); minimumHeight = (44 * d).toInt()
             setOnClickListener { onClick() }
         }
@@ -742,7 +750,7 @@ class MainActivity : Activity(), SensorEventListener {
                     textSize = 13f; gravity = Gravity.CENTER
                     typeface = if (isToday) tfBold else tfRegular
                     setTextColor(if (isToday) Color.WHITE else if (day == 0) Color.TRANSPARENT else ink)
-                    if (isToday) background = box(Color.parseColor("#047857"), 18f)
+                    if (isToday) background = box(primaryFill, 18f)
                 }
                 row.addView(cell, LinearLayout.LayoutParams(0, (34 * d).toInt(), 1f).apply {
                     setMargins((2 * d).toInt(), (2 * d).toInt(), (2 * d).toInt(), (2 * d).toInt())
@@ -752,71 +760,103 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    /** Halaman Tasbih: penghitung besar yang bisa diketuk, target 33/99, getar tiap ketukan. */
+    private fun saveTasbih() {
+        getSharedPreferences("rakhirat", 0).edit()
+            .putInt("tasbihN", tasbihN)
+            .putInt("tasbihTargetN", tasbihTargetN)
+            .putInt("tasbihDhikr", tasbihDhikr)
+            .apply()
+    }
+
+    /** Halaman Tasbih: ring progres melingkar, pilihan bacaan dzikir, simpan otomatis. */
     private fun buildTasbihPage(): LinearLayout {
         val d = resources.displayMetrics.density
-        tasbihCount = tv(72, ink).apply { gravity = Gravity.CENTER; typeface = tfDisplay; text = getString(R.string.tasbih_zero); includeFontPadding = false }
-        tasbihTarget = tv(13, sub).apply { gravity = Gravity.CENTER; typeface = tfMedium }
-        tasbihDots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val arabRes = listOf(R.string.dhikr_subhanallah, R.string.dhikr_alhamdulillah, R.string.dhikr_allahuakbar)
+        val latinRes = listOf(R.string.dhikr_latin_1, R.string.dhikr_latin_2, R.string.dhikr_latin_3)
+        tasbihDhikrArab = tv(26, ink).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_RTL }
+        tasbihCount = tv(58, ink).apply { gravity = Gravity.CENTER; typeface = tfDisplay; includeFontPadding = false }
+        tasbihTarget = tv(12, sub).apply { gravity = Gravity.CENTER; typeface = tfMedium; letterSpacing = 0.08f }
+        tasbihRing = TasbihRingView(this, if (dark) Color.parseColor("#DFC07D") else Color.parseColor("#0A4A38"), dotEmpty)
         fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
-            this.text = text; textSize = 13f; typeface = tfMedium; gravity = Gravity.CENTER
-            isClickable = true; minimumHeight = (42 * d).toInt()
+            this.text = text; textSize = 12f; typeface = tfMedium; gravity = Gravity.CENTER
+            isClickable = true; minimumHeight = (40 * d).toInt()
             setOnClickListener { onClick() }
         }
-        tasbihP33 = pill(getString(R.string.tasbih_33)) { tasbihTargetN = 33; tasbihN = 0; renderTasbih() }
-        tasbihP99 = pill(getString(R.string.tasbih_99)) { tasbihTargetN = 99; tasbihN = 0; renderTasbih() }
-        val reset = pill(getString(R.string.tasbih_reset)) { tasbihN = 0; renderTasbih() }
+        tasbihDhikrPills.clear()
+        val dhikrRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            latinRes.forEachIndexed { idx, resId ->
+                val p = pill(getString(resId)) {
+                    tasbihDhikr = idx; tasbihN = 0; saveTasbih(); renderTasbih()
+                }
+                tasbihDhikrPills.add(p)
+                addView(p, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    setMargins(if (idx == 0) 0 else (4 * d).toInt(), 0, if (idx == 2) 0 else (4 * d).toInt(), 0)
+                })
+            }
+        }
+        tasbihP33 = pill(getString(R.string.tasbih_33)) { tasbihTargetN = 33; tasbihN = 0; saveTasbih(); renderTasbih() }
+        tasbihP99 = pill(getString(R.string.tasbih_99)) { tasbihTargetN = 99; tasbihN = 0; saveTasbih(); renderTasbih() }
+        val reset = pill(getString(R.string.tasbih_reset)) { tasbihN = 0; saveTasbih(); renderTasbih() }.apply {
+            setTextColor(sub)
+            background = ripple(box(cardColor, 22f).apply { setStroke((1 * d).toInt(), borderColor) }, 22f)
+        }
         val targets = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(tasbihP33, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, (5 * d).toInt(), 0) })
             addView(tasbihP99, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins((5 * d).toInt(), 0, 0, 0) })
         }
-        val tap = tv(15, Color.WHITE).apply {
-            text = getString(R.string.tasbih_tap); gravity = Gravity.CENTER; typeface = tfMedium
-            background = GradientDrawable().apply { cornerRadius = 28 * d; setColor(Color.parseColor("#047857")) }
-            isClickable = true; minimumHeight = (64 * d).toInt()
+        val ringBox = FrameLayout(this).apply {
+            val s = (210 * d).toInt()
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            isClickable = true
+            foreground = ripple(box(Color.TRANSPARENT, 105f), 105f)
             setOnClickListener {
                 tasbihN = if (tasbihN >= tasbihTargetN) 0 else tasbihN + 1
-                performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                val done = tasbihN == tasbihTargetN
+                performHapticFeedback(
+                    if (done) android.view.HapticFeedbackConstants.LONG_PRESS
+                    else android.view.HapticFeedbackConstants.KEYBOARD_TAP
+                )
+                if (done) tasbihDhikr = (tasbihDhikr + 1) % arabRes.size
+                saveTasbih()
                 renderTasbih()
             }
+            addView(tasbihRing, FrameLayout.LayoutParams(-1, -1))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                addView(tasbihCount); gap(this, 2); addView(tasbihTarget)
+            }, FrameLayout.LayoutParams(-1, -1))
         }
+        val tapHint = tv(13, sub).apply { text = getString(R.string.tasbih_tap); gravity = Gravity.CENTER; typeface = tfMedium }
         val card = cardBox().apply {
-            addView(tv(12, sub).apply { text = getString(R.string.tasbih_label); letterSpacing = 0.28f; typeface = tfMedium; gravity = Gravity.CENTER })
-            gap(this, 10); addView(tasbihCount); gap(this, 6); addView(tasbihTarget)
-            gap(this, 14); addView(tasbihDots); gap(this, 16); addView(tap)
+            addView(tv(12, sub).apply { text = getString(R.string.tasbih_label); letterSpacing = 0.24f; typeface = tfMedium; gravity = Gravity.CENTER })
+            gap(this, 10); addView(tasbihDhikrArab)
+            gap(this, 16); addView(ringBox); gap(this, 14); addView(tapHint)
         }
         renderTasbih()
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(card); gap(this, 14); addView(targets); gap(this, 10); addView(reset)
+            addView(dhikrRow); gap(this, 12); addView(card); gap(this, 14); addView(targets); gap(this, 10); addView(reset)
         }
     }
 
     private fun renderTasbih() {
+        val arabRes = listOf(R.string.dhikr_subhanallah, R.string.dhikr_alhamdulillah, R.string.dhikr_allahuakbar)
+        tasbihDhikrArab.text = getString(arabRes[tasbihDhikr.coerceIn(0, 2)])
         tasbihCount.text = String.format(Locale.US, "%d", tasbihN)
         tasbihTarget.text = getString(R.string.tasbih_target, tasbihTargetN)
-        val d = resources.displayMetrics.density
-        // Pil aktif mengikuti target terpilih.
+        tasbihRing.fraction = tasbihN.toFloat() / tasbihTargetN.coerceAtLeast(1)
+        val activeText = Color.parseColor("#F7F3E8")
+        tasbihDhikrPills.forEachIndexed { idx, p ->
+            val on = idx == tasbihDhikr
+            p.setTextColor(if (on) activeText else gold)
+            p.background = ripple(box(if (on) primaryFill else tintColor, 20f), 20f, if (on) rippleOnPrimary else if (dark) rippleDark else rippleLight)
+        }
         listOf(tasbihP33 to 33, tasbihP99 to 99).forEach { (pill, n) ->
             val on = tasbihTargetN == n
-            pill.setTextColor(if (on) Color.WHITE else gold)
-            pill.background = box(if (on) Color.parseColor("#047857") else tintColor, 22f)
-        }
-        tasbihDots.removeAllViews()
-        val total = if (tasbihTargetN == 33) 33 else 11
-        // 99 dibagi 11 titik = 9 ketukan per titik; 33 = 1 titik per ketukan.
-        val filled = if (tasbihTargetN == 33) tasbihN.coerceIn(0, 33) else (tasbihN / 9).coerceIn(0, 11)
-        repeat(total) { i ->
-            tasbihDots.addView(View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(if (i < filled) Color.parseColor("#047857") else dotEmpty)
-                }
-                layoutParams = LinearLayout.LayoutParams((7 * d).toInt(), (7 * d).toInt()).apply {
-                    setMargins((2 * d).toInt(), 0, (2 * d).toInt(), 0)
-                }
-            })
+            pill.setTextColor(if (on) activeText else gold)
+            pill.background = ripple(box(if (on) primaryFill else tintColor, 22f), 22f, if (on) rippleOnPrimary else if (dark) rippleDark else rippleLight)
         }
     }
 
@@ -1117,12 +1157,32 @@ class MainActivity : Activity(), SensorEventListener {
     }
 }
 
+/** Ring progres melingkar untuk Tasbih. */
+class TasbihRingView(ctx: android.content.Context, activeColor: Int, trackColor: Int) : View(ctx) {
+    var fraction: Float = 0f
+        set(value) { field = value.coerceIn(0f, 1f); invalidate() }
+    private val stroke = 8f * ctx.resources.displayMetrics.density
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = stroke; color = trackColor
+    }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = stroke; strokeCap = Paint.Cap.ROUND; color = activeColor
+    }
+    private val bounds = RectF()
+    override fun onDraw(c: Canvas) {
+        val pad = stroke / 2f + 2f
+        bounds.set(pad, pad, width - pad, height - pad)
+        c.drawOval(bounds, track)
+        if (fraction > 0f) c.drawArc(bounds, -90f, 360f * fraction, false, arc)
+    }
+}
+
 /** Garis progres tipis di hero: fraksi waktu menuju sholat berikutnya. Preallocated, tanpa alokasi di onDraw. */
 class ThinBar(ctx: android.content.Context) : View(ctx) {
     var fraction: Float = 0f
         set(value) { field = value.coerceIn(0f, 1f); invalidate() }
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(70, 255, 255, 255) }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6EE7B7") }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 255, 255, 255) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DFC07D") }
     override fun onDraw(c: Canvas) {
         val h = height.toFloat(); val r = h / 2f
         c.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, track)
@@ -1133,8 +1193,8 @@ class ThinBar(ctx: android.content.Context) : View(ctx) {
 
 /** Ornamen bulan sabit emas kecil untuk hero. */
 class CrescentView(ctx: android.content.Context) : View(ctx) {
-    private val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6EE7B7") }
-    private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#065F46") }
+    private val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DFC07D") }
+    private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0D5641") }
     private val star = Path() // dipakai ulang tiap frame: tanpa alokasi di onDraw
     override fun onDraw(c: Canvas) {
         val cx = width / 2f; val cy = height / 2f; val r = height * 0.42f
@@ -1168,13 +1228,13 @@ class CompassView(ctx: android.content.Context) : View(ctx) {
     private val triPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tri = Path()
-    private val gold = Color.parseColor(if (dark) "#34D399" else "#047857")
-    private val muted = Color.parseColor(if (dark) "#9CA3AF" else "#6B7280")
-    private val ringIdle = Color.parseColor(if (dark) "#3A4A41" else "#D1D5DB")
+    private val gold = Color.parseColor(if (dark) "#DFC07D" else "#B38A3E")
+    private val muted = Color.parseColor(if (dark) "#96A59D" else "#5E6B64")
+    private val ringIdle = Color.parseColor(if (dark) "#2E4339" else "#D6D1C4")
     private val dirs = arrayOf("U", "T", "S", "B")
 
     override fun onDraw(c: Canvas) {
-        val cx = width / 2f; val cy = height / 2f; val r = min(width, height) / 2f - 10 * d
+        val cx = width / 2f; val cy = height / 2f; val r = min(width, height) / 2f - 12 * d
         c.drawCircle(cx, cy, r, fillPaint)
         ringPaint.color = if (aligned) gold else ringIdle
         c.drawCircle(cx, cy, r, ringPaint)
@@ -1182,20 +1242,20 @@ class CompassView(ctx: android.content.Context) : View(ctx) {
         c.save(); c.rotate(-azimuthDeg, cx, cy)
         for (deg in 0 until 360 step 15) {
             val rad = Math.toRadians(deg.toDouble()); val long = deg % 90 == 0
-            val r1 = r - (if (long) 16 * d else 10 * d)
+            val r1 = r - (if (long) 14 * d else 9 * d)
             c.drawLine(cx + (sin(rad) * r1).toFloat(), cy - (cos(rad) * r1).toFloat(),
                 cx + (sin(rad) * r).toFloat(), cy - (cos(rad) * r).toFloat(), tickPaint)
         }
         dirs.forEachIndexed { i, label ->
-            val rad = Math.toRadians((i * 90).toDouble()); val rl = r - 26 * d
+            val rad = Math.toRadians((i * 90).toDouble()); val rl = r - 33 * d
             c.drawText(label, cx + (sin(rad) * rl).toFloat(), cy - (cos(rad) * rl).toFloat() + 4 * d, labelPaint)
         }
-        // Penanda Ka'bah pada bearing kiblat (di koordinat dial yang berputar).
-        val q = Math.toRadians(qiblaDeg.toDouble()); val rq = r - 18 * d
+        // Penanda Ka'bah di lingkar luar agar tidak bertumpuk dengan huruf U/T/S/B.
+        val q = Math.toRadians(qiblaDeg.toDouble()); val rq = r - 12 * d
         val qx = cx + (sin(q) * rq).toFloat(); val qy = cy - (cos(q) * rq).toFloat()
         c.save(); c.translate(qx, qy); c.rotate(qiblaDeg)
-        val s = 11 * d
-        c.drawRoundRect(-s, -s, s, s, 3 * d, 3 * d, kaabaPaint)
+        val s = 9.5f * d
+        c.drawRoundRect(-s, -s, s, s, 2.5f * d, 2.5f * d, kaabaPaint)
         c.drawRect(-s, -s * 0.55f, s, -s * 0.1f, bandPaint)
         c.restore()
         c.restore()
