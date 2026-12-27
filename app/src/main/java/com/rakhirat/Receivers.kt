@@ -6,19 +6,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.Icon
-
-private fun emblemBitmap(ctx: Context): Bitmap {
-    val px = (96 * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(96)
-    val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
-    val d = ctx.getDrawable(R.drawable.logo_mark) ?: return bmp
-    d.setBounds(0, 0, px, px)
-    d.draw(Canvas(bmp))
-    return bmp
-}
 
 class AzanReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
@@ -42,17 +31,17 @@ class AzanReceiver : BroadcastReceiver() {
             "Isha" -> R.string.notif_body_isha
             else -> R.string.notif_body
         })
+        // Tanpa largeIcon (One UI sudah menampilkan ikon app di kiri) & tanpa subText (agar judul tidak terpotong).
+        val expandedBody = if (!nextText.isNullOrEmpty()) "$body\n$nextText" else body
         val n = Notification.Builder(ctx, "azan")
             .setSmallIcon(R.drawable.ic_notif)
-            .setLargeIcon(emblemBitmap(ctx))
             .setColor(Color.parseColor("#0A4A38"))
             .setContentTitle(title)
             .setContentText(body)
-            .setSubText(nextText)
-            .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(body))
+            .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(expandedBody))
             .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_jadwal),
                 ctx.getString(R.string.notif_action_open), open).build())
-            .setShowWhen(true).setWhen(System.currentTimeMillis())
+            .setShowWhen(prayerTime.isEmpty()).setWhen(System.currentTimeMillis())
             .setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(open).setAutoCancel(true).build()
@@ -76,11 +65,9 @@ class AyatReceiver : BroadcastReceiver() {
         val bigText = "${a.arab}\n\n${a.arti}"
         val n = Notification.Builder(ctx, "ayat")
             .setSmallIcon(R.drawable.ic_notif)
-            .setLargeIcon(emblemBitmap(ctx))
             .setColor(Color.parseColor("#0A4A38"))
             .setContentTitle(title)
             .setContentText(a.arti)
-            .setSubText(ctx.getString(R.string.notif_ayat_sub))
             .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(bigText))
             .setShowWhen(true).setWhen(System.currentTimeMillis())
             .setCategory(Notification.CATEGORY_REMINDER)

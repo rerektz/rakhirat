@@ -74,7 +74,7 @@
     <string name="notif_title_time">Waktu %1$s · %2$s</string>
     <string name="notif_next">Berikutnya %1$s %2$s</string>
     <string name="notif_action_open">Lihat Jadwal</string>
-    <string name="notif_ayat_title">Ayat Hari Ini · %1$s</string>
+    <string name="notif_ayat_title">%1$s</string>
     <string name="notif_ayat_sub">Renungan harian</string>
     <string name="update_title">Versi %1$s tersedia</string>
     <string name="update_msg">Unduh dan pasang versi terbaru Akhirat?</string>
